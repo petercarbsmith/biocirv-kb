@@ -152,6 +152,11 @@ class RetrievedItem:
     is_table: bool = False
     doi: str | None = None
     source_ref: str | None = None
+    is_figure: bool = False
+    figure_id: str | None = None
+    figure_label: str | None = None
+    page_number: int | None = None
+    image_uri: str | None = None
 
 
 @dataclass

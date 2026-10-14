@@ -100,6 +100,11 @@ class RetrievedItemModel(BaseModel):
     license_class: str
     source: str
     is_table: bool = False
+    is_figure: bool = False
+    figure_id: str | None = None
+    figure_label: str | None = None
+    page_number: int | None = None
+    image_url: str | None = None
 
 
 class QueryResponse(BaseModel):
@@ -212,6 +217,11 @@ class CitationModel(BaseModel):
     excerpt: str | None = None
     doi: str | None = None
     source_ref: str | None = None
+    is_figure: bool = False
+    figure_id: str | None = None
+    figure_label: str | None = None
+    page_number: int | None = None
+    image_url: str | None = None
 
 
 class AnswerResponse(BaseModel):
@@ -255,6 +265,7 @@ class ChunkPreview(BaseModel):
     chunk_index: int
     section_path: str | None
     is_table: bool
+    is_figure: bool = False
     preview: str
 
 
