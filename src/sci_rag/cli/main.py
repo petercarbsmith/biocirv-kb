@@ -1392,6 +1392,11 @@ def campaign_discover(
         "--name",
         help="Campaign directory name (derived from the input when omitted).",
     ),
+    source: str = typer.Option(
+        "openalex",
+        "--source",
+        help="Topic catalog to query: openalex or osti.",
+    ),
     mailto: str = typer.Option(
         ...,
         "--mailto",
@@ -1414,11 +1419,20 @@ def campaign_discover(
     """Discover a deduplicated DOI list and save resumable state."""
     if (topic is None) == (doi_file is None):
         raise typer.BadParameter("Provide exactly one of --topic or --doi-file.")
+    normalized_source = source.strip().lower()
+    if normalized_source not in {"openalex", "osti"}:
+        raise typer.BadParameter("--source must be 'openalex' or 'osti'.")
+    if doi_file is not None and normalized_source != "openalex":
+        raise typer.BadParameter("--source osti is only supported with --topic.")
 
     derived_name = name or topic or (doi_file.stem if doi_file is not None else "")
     campaign_dir = campaign_root / _campaign_slug(derived_name)
 
-    from sci_rag.campaigns.discovery import discover_by_dois, discover_by_topic
+    from sci_rag.campaigns.discovery import (
+        discover_by_dois,
+        discover_by_osti,
+        discover_by_topic,
+    )
     from sci_rag.campaigns.http import PoliteHttpClient
     from sci_rag.campaigns.state import CampaignState
 
@@ -1427,6 +1441,13 @@ def campaign_discover(
     async def run():  # type: ignore[no-untyped-def]
         async with PoliteHttpClient(mailto=mailto) as client:
             if topic is not None:
+                if normalized_source == "osti":
+                    return await discover_by_osti(
+                        client,
+                        topic,
+                        max_results=max_results,
+                        state=state,
+                    )
                 return await discover_by_topic(
                     client,
                     topic,
@@ -1439,6 +1460,88 @@ def campaign_discover(
 
     report = run_async(run())
     table = Table(title=f"Campaign discovery: {campaign_dir.name}")
+    table.add_column("DOI")
+    table.add_column("Year", justify="right")
+    table.add_column("Title")
+    table.add_column("Source")
+    for work in report.works:
+        table.add_row(work.doi, str(work.year or ""), work.title or "", work.source)
+    console.print(table)
+    console.print(
+        f"[green]{len(report.works)} discovered[/green], "
+        f"[yellow]{report.duplicate_records} duplicate[/yellow], "
+        f"[red]{report.malformed_records} malformed[/red], "
+        f"[cyan]{report.skipped_processed} already processed[/cyan]."
+    )
+    console.print(f"State: [bold]{state.path}[/bold]")
+
+
+@campaign_app.command("snowball")
+def campaign_snowball(
+    doi_file: Path = typer.Option(
+        ...,
+        "--doi-file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Text file with one seed DOI or DOI URL per line.",
+    ),
+    name: str | None = typer.Option(
+        None,
+        "--name",
+        help="Campaign directory name (derived from the DOI file when omitted).",
+    ),
+    direction: str = typer.Option(
+        "both",
+        "--direction",
+        help="Citation direction: both, forward, or backward.",
+    ),
+    mailto: str = typer.Option(
+        ...,
+        "--mailto",
+        envvar="SCI_RAG_CAMPAIGN_MAILTO",
+        help="Contact email sent to OpenAlex.",
+    ),
+    max_results: int = typer.Option(
+        100,
+        "--max-results",
+        min=1,
+        help="Maximum new candidates to collect from citation links.",
+    ),
+    campaign_root: Path = typer.Option(
+        Path("data/campaigns"),
+        "--campaign-root",
+        file_okay=False,
+        help="Parent directory for campaign state.",
+    ),
+) -> None:
+    """Expand seed DOIs via OpenAlex forward and backward citations."""
+    normalized_direction = direction.strip().lower()
+    if normalized_direction not in {"both", "forward", "backward"}:
+        raise typer.BadParameter("--direction must be 'both', 'forward', or 'backward'.")
+
+    derived_name = name or f"{doi_file.stem}-snowball"
+    campaign_dir = campaign_root / _campaign_slug(derived_name)
+
+    from sci_rag.campaigns.discovery import snowball_from_dois
+    from sci_rag.campaigns.http import PoliteHttpClient
+    from sci_rag.campaigns.state import CampaignState
+
+    state = CampaignState(campaign_dir / "state.jsonl")
+
+    async def run():  # type: ignore[no-untyped-def]
+        async with PoliteHttpClient(mailto=mailto) as client:
+            return await snowball_from_dois(
+                client,
+                doi_file,
+                direction=normalized_direction,
+                max_results=max_results,
+                state=state,
+                api_key=os.environ.get("OPENALEX_API_KEY") or None,
+            )
+
+    report = run_async(run())
+    table = Table(title=f"Campaign snowball: {campaign_dir.name}")
     table.add_column("DOI")
     table.add_column("Year", justify="right")
     table.add_column("Title")
@@ -1760,6 +1863,125 @@ def campaign_review(
     write_screening_report(report, report_path)
     _print_screening_report(report)
     console.print(f"Report: [bold]{report_path}[/bold]")
+
+
+@campaign_app.command("plan")
+def campaign_plan(
+    themes_file: Path = typer.Option(
+        Path("domain/themes.yaml"),
+        "--themes-file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Path to the validated themes.yaml configuration.",
+    ),
+    theme: list[str] | None = typer.Option(
+        None,
+        "--theme",
+        help="Run only the named theme id (repeatable). Defaults to all themes.",
+    ),
+    mailto: str = typer.Option(
+        ...,
+        "--mailto",
+        envvar="SCI_RAG_CAMPAIGN_MAILTO",
+        help="Contact email sent to OpenAlex and OSTI.",
+    ),
+    max_results: int = typer.Option(
+        50,
+        "--max-results",
+        min=1,
+        help="Maximum candidates per query within each theme.",
+    ),
+    campaign_root: Path = typer.Option(
+        Path("data/campaigns"),
+        "--campaign-root",
+        file_okay=False,
+        help="Parent directory for per-theme campaign state.",
+    ),
+) -> None:
+    """Fan out discovery across themes using one shared rate-limited client."""
+    from sci_rag.campaigns.http import PoliteHttpClient
+    from sci_rag.campaigns.themes import load_themes, run_theme_plan
+
+    loaded = load_themes(themes_file)
+
+    async def run():  # type: ignore[no-untyped-def]
+        async with PoliteHttpClient(mailto=mailto) as client:
+            return await run_theme_plan(
+                client,
+                loaded,
+                campaign_root=campaign_root,
+                theme_ids=theme,
+                max_results_per_query=max_results,
+                api_key=os.environ.get("OPENALEX_API_KEY") or None,
+            )
+
+    report = run_async(run())
+    table = Table(title=f"Theme plan: {loaded.domain_name}")
+    table.add_column("Theme")
+    table.add_column("Status")
+    table.add_column("New", justify="right")
+    table.add_column("Error")
+    for res in report.results:
+        table.add_row(res.theme_id, res.status, str(res.discovered_new), res.error or "")
+    console.print(table)
+
+
+@campaign_app.command("coverage")
+def campaign_coverage(
+    themes_file: Path = typer.Option(
+        Path("domain/themes.yaml"),
+        "--themes-file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Path to the validated themes.yaml configuration.",
+    ),
+    campaign_root: Path = typer.Option(
+        Path("data/campaigns"),
+        "--campaign-root",
+        file_okay=False,
+        help="Parent directory for per-theme campaign state.",
+    ),
+    output: Path = typer.Option(
+        Path("data/campaigns/coverage_report.md"),
+        "--output",
+        help="Where to write the Markdown coverage report.",
+    ),
+) -> None:
+    """Report per-theme and deduplicated global coverage against Phase 1 budgets."""
+    from sci_rag.campaigns.themes import (
+        build_coverage_report,
+        load_themes,
+        write_coverage_report,
+    )
+
+    loaded = load_themes(themes_file)
+    report = build_coverage_report(loaded, campaign_root=campaign_root)
+    write_coverage_report(report, output)
+
+    table = Table(title=f"Coverage: {loaded.domain_name}")
+    table.add_column("Theme")
+    table.add_column("Disc.", justify="right")
+    table.add_column("Incl.", justify="right")
+    table.add_column("PDFs", justify="right")
+    table.add_column("Pages", justify="right")
+    table.add_column("Phase 1 Target", justify="right")
+    for row in report.rows:
+        table.add_row(
+            row.theme_id,
+            str(row.discovered),
+            str(row.included),
+            str(row.downloaded_pdfs),
+            str(row.measured_pages),
+            f"{row.phase1_docs} / {row.phase1_pages} pp",
+        )
+    console.print(table)
+    console.print(
+        f"Unique: {report.unique_discovered} discovered, {report.unique_included} included, "
+        f"{report.unique_downloaded_pdfs} PDFs, {report.unique_measured_pages} measured pp."
+    )
+    console.print(f"Report written to [bold]{output}[/bold].")
 
 
 @corpus_app.command("enrich")

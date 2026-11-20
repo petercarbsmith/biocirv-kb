@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sci_rag.campaigns.discovery import normalize_doi
+from sci_rag.campaigns.discovery import normalize_work_key
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,7 @@ class CampaignState:
         return set(self.latest)
 
     def is_processed(self, doi: str) -> bool:
-        normalized = normalize_doi(doi)
+        normalized = normalize_work_key(doi)
         return normalized is not None and normalized in self.latest
 
     def append(
@@ -48,7 +48,7 @@ class CampaignState:
         status: str,
         payload: dict[str, Any] | None = None,
     ) -> None:
-        normalized = normalize_doi(doi)
+        normalized = normalize_work_key(doi)
         if normalized is None:
             raise ValueError(f"invalid DOI for campaign state: {doi!r}")
         status = status.strip()
@@ -97,7 +97,7 @@ class CampaignState:
                 ) from exc
             if not isinstance(payload, dict):
                 raise ValueError(f"{self.path.name} line {index + 1} must be a JSON object")
-            doi = normalize_doi(payload.get("doi", ""))
+            doi = normalize_work_key(payload.get("doi", ""))
             status = payload.get("status")
             record_payload = payload.get("payload", {})
             recorded_at = payload.get("recorded_at", "")
