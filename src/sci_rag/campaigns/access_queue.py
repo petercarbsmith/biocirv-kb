@@ -6,6 +6,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from sci_rag.campaigns.build import load_discovered_candidates
 from sci_rag.campaigns.discovery import CandidateWork, normalize_doi, normalize_work_key
@@ -13,7 +14,7 @@ from sci_rag.campaigns.download import _valid_existing_pdf, pdf_filename
 from sci_rag.campaigns.manifest import ManifestItem, write_campaign_manifest
 from sci_rag.campaigns.resolve import OaResolution
 from sci_rag.campaigns.state import CampaignState
-from sci_rag.campaigns.themes import _latest_downloaded_paths
+from sci_rag.licensing import LICENSE_CLASSES, UNKNOWN_CLASS
 
 
 @dataclass(frozen=True)
@@ -34,18 +35,24 @@ class AccessQueueReport:
 class RestrictedIntakeReport:
     accepted: list[str] = field(default_factory=list)
     rejected_invalid_pdf: list[str] = field(default_factory=list)
+    unmatched_files: list[str] = field(default_factory=list)
     manifest_path: Path | None = None
 
 
-def _lookup_url(work: CandidateWork, resolution: OaResolution | None) -> str | None:
-    if normalize_doi(work.doi) is not None:
-        return f"https://doi.org/{work.doi}"
-    if work.doi.startswith("osti:"):
-        osti_id = work.doi.split(":", 1)[1]
-        return f"https://www.osti.gov/biblio/{osti_id}"
-    if resolution is not None and resolution.landing_page_url:
-        return resolution.landing_page_url
-    return None
+def _discovered_payloads_map(state: CampaignState) -> dict[str, dict[str, Any]]:
+    discovered: dict[str, dict[str, Any]] = {}
+    for record in state.records:
+        if record.status == "discovered":
+            discovered[record.doi] = dict(record.payload)
+    return discovered
+
+
+def _downloaded_payloads_map(state: CampaignState) -> dict[str, dict[str, Any]]:
+    downloaded: dict[str, dict[str, Any]] = {}
+    for record in state.records:
+        if record.status == "downloaded":
+            downloaded[record.doi] = dict(record.payload)
+    return downloaded
 
 
 def _cached_resolutions_map(state: CampaignState) -> dict[str, OaResolution]:
@@ -60,6 +67,25 @@ def _cached_resolutions_map(state: CampaignState) -> dict[str, OaResolution]:
             except TypeError:
                 continue
     return cached
+
+
+def _lookup_url(
+    work: CandidateWork,
+    resolution: OaResolution | None,
+    discovered_payload: dict[str, Any] | None = None,
+) -> str | None:
+    if normalize_doi(work.doi) is not None:
+        return f"https://doi.org/{work.doi}"
+    if work.doi.startswith("osti:"):
+        osti_id = work.doi.split(":", 1)[1]
+        return f"https://www.osti.gov/biblio/{osti_id}"
+    if discovered_payload is not None:
+        raw_url = discovered_payload.get("url")
+        if isinstance(raw_url, str) and raw_url.strip():
+            return raw_url.strip()
+    if resolution is not None and resolution.landing_page_url:
+        return resolution.landing_page_url
+    return None
 
 
 def _included_keys(campaign_dir: Path, *, require_screened: bool) -> set[str] | None:
@@ -81,32 +107,124 @@ def _included_keys(campaign_dir: Path, *, require_screened: bool) -> set[str] | 
     return included
 
 
+def build_campaign_manifest_items(
+    state: CampaignState,
+    *,
+    max_pdf_bytes: int = 25 * 1024 * 1024,
+) -> list[ManifestItem]:
+    """Reconstruct manifest items from ``state`` without cross-contaminating rights."""
+    works = load_discovered_candidates(state)
+    discovered = _discovered_payloads_map(state)
+    downloaded = _downloaded_payloads_map(state)
+    resolutions = _cached_resolutions_map(state)
+    items: list[ManifestItem] = []
+
+    for work in works:
+        dl = downloaded.get(work.doi)
+        if dl is None:
+            continue
+        raw_path = dl.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            continue
+        pdf_path = Path(raw_path)
+        if not _valid_existing_pdf(pdf_path, max_bytes=max_pdf_bytes):
+            continue
+
+        disc = discovered.get(work.doi, {})
+        if dl.get("intake") == "restricted":
+            res = OaResolution(
+                doi=work.doi,
+                is_oa=False,
+                oa_status="restricted",
+                license_string="institutional_access_intake",
+                license_class="restricted",
+                pdf_url=None,
+                landing_page_url=_lookup_url(work, resolutions.get(work.doi), disc),
+            )
+            items.append(
+                ManifestItem(
+                    work=work,
+                    resolution=res,
+                    pdf_path=pdf_path,
+                    license_source="institutional_access_intake",
+                )
+            )
+        elif (
+            work.source == "grey_lit"
+            or dl.get("source") == "grey_lit"
+            or work.doi.startswith("url:")
+        ):
+            raw_lc = dl.get("license_class") or disc.get("license_class") or UNKNOWN_CLASS
+            license_class = raw_lc if raw_lc in LICENSE_CLASSES else UNKNOWN_CLASS
+            raw_ls = dl.get("license_source") or disc.get("license_source") or "grey_lit"
+            url = dl.get("url") or disc.get("url")
+            res = OaResolution(
+                doi=work.doi,
+                is_oa=False,
+                oa_status=None,
+                license_string=str(raw_ls),
+                license_class=license_class,
+                pdf_url=url if isinstance(url, str) else None,
+                landing_page_url=url if isinstance(url, str) else None,
+            )
+            items.append(
+                ManifestItem(
+                    work=work,
+                    resolution=res,
+                    pdf_path=pdf_path,
+                    license_source=str(raw_ls),
+                )
+            )
+        else:
+            oa_res = resolutions.get(work.doi)
+            if oa_res is None:
+                oa_res = OaResolution(
+                    doi=work.doi,
+                    is_oa=False,
+                    oa_status=None,
+                    license_string=None,
+                    license_class=UNKNOWN_CLASS,
+                    pdf_url=None,
+                    landing_page_url=_lookup_url(work, None, disc),
+                )
+            items.append(ManifestItem(work=work, resolution=oa_res, pdf_path=pdf_path))
+
+    return items
+
+
 def export_needs_access(
     campaign_dir: Path,
     *,
     md_path: Path | None = None,
     bib_path: Path | None = None,
     require_screened: bool = True,
+    max_pdf_bytes: int = 25 * 1024 * 1024,
 ) -> AccessQueueReport:
-    """Export included works lacking a downloaded PDF to ``needs_access.md`` (and optional .bib)."""
+    """Export included works lacking a valid downloaded PDF to ``needs_access.md``."""
     state = CampaignState(campaign_dir / "state.jsonl")
     works = load_discovered_candidates(state)
     included = _included_keys(campaign_dir, require_screened=require_screened)
-    downloaded = _latest_downloaded_paths(state)
+    downloaded = _downloaded_payloads_map(state)
+    discovered = _discovered_payloads_map(state)
     resolutions = _cached_resolutions_map(state)
 
     items: list[AccessQueueItem] = []
     for work in works:
         if included is not None and work.doi not in included:
             continue
-        existing_pdf = downloaded.get(work.doi)
-        if existing_pdf is not None and existing_pdf.exists():
+        dl = downloaded.get(work.doi)
+        raw_path = dl.get("path") if dl else None
+        if (
+            isinstance(raw_path, str)
+            and raw_path.strip()
+            and _valid_existing_pdf(Path(raw_path), max_bytes=max_pdf_bytes)
+        ):
             continue
         items.append(
             AccessQueueItem(
                 work=work,
                 expected_filename=pdf_filename(work.doi),
-                lookup_url=_lookup_url(work, resolutions.get(work.doi)),
+                lookup_url=_lookup_url(work, resolutions.get(work.doi), discovered.get(work.doi)),
             )
         )
 
@@ -173,29 +291,26 @@ def intake_restricted_pdfs(
     """Verify manually downloaded PDFs in ``restricted/`` and emit ``restricted`` manifest rows."""
     state = CampaignState(campaign_dir / "state.jsonl")
     works = load_discovered_candidates(state)
-    resolutions = _cached_resolutions_map(state)
-    downloaded = _latest_downloaded_paths(state)
+    downloaded = _downloaded_payloads_map(state)
     target_dir = restricted_dir or (campaign_dir / "restricted")
 
     report = RestrictedIntakeReport()
-    manifest_items: list[ManifestItem] = []
+    expected_filenames: set[str] = set()
 
     for work in works:
-        existing = downloaded.get(work.doi)
-        if existing is not None and _valid_existing_pdf(existing, max_bytes=max_pdf_bytes):
-            res = resolutions.get(work.doi) or OaResolution(
-                doi=work.doi,
-                is_oa=False,
-                oa_status=None,
-                license_string="institutional_access",
-                license_class="restricted",
-                pdf_url=None,
-                landing_page_url=_lookup_url(work, None),
-            )
-            manifest_items.append(ManifestItem(work=work, resolution=res, pdf_path=existing))
+        expected_name = pdf_filename(work.doi)
+        expected_filenames.add(expected_name)
+
+        dl = downloaded.get(work.doi)
+        raw_existing = dl.get("path") if dl else None
+        if (
+            isinstance(raw_existing, str)
+            and raw_existing.strip()
+            and _valid_existing_pdf(Path(raw_existing), max_bytes=max_pdf_bytes)
+        ):
             continue
 
-        candidate_pdf = target_dir / pdf_filename(work.doi)
+        candidate_pdf = target_dir / expected_name
         if not candidate_pdf.exists():
             continue
         if not _valid_existing_pdf(candidate_pdf, max_bytes=max_pdf_bytes):
@@ -203,15 +318,6 @@ def intake_restricted_pdfs(
             continue
 
         sha256 = hashlib.sha256(candidate_pdf.read_bytes()).hexdigest()
-        restricted_res = OaResolution(
-            doi=work.doi,
-            is_oa=False,
-            oa_status="restricted",
-            license_string="institutional_access_intake",
-            license_class="restricted",
-            pdf_url=None,
-            landing_page_url=_lookup_url(work, resolutions.get(work.doi)),
-        )
         state.append(
             doi=work.doi,
             status="downloaded",
@@ -222,10 +328,13 @@ def intake_restricted_pdfs(
             },
         )
         report.accepted.append(work.doi)
-        manifest_items.append(
-            ManifestItem(work=work, resolution=restricted_res, pdf_path=candidate_pdf)
-        )
 
+    if target_dir.exists():
+        for found in sorted(target_dir.glob("*.pdf")):
+            if found.name not in expected_filenames:
+                report.unmatched_files.append(found.name)
+
+    manifest_items = build_campaign_manifest_items(state, max_pdf_bytes=max_pdf_bytes)
     out_manifest = manifest_path or (campaign_dir / "corpus.jsonl")
     write_campaign_manifest(out_manifest, manifest_items, source=f"campaign:{campaign_dir.name}")
     report.manifest_path = out_manifest

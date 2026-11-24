@@ -149,3 +149,101 @@ def test_cli_campaign_merge(tmp_path: Path) -> None:
     assert res.exit_code == 0, res.output
     assert "1 kept" in res.output
     assert out.exists()
+
+
+def test_merge_campaigns_counts_existing_url_and_cross_theme_url_duplicates(
+    tmp_path: Path,
+) -> None:
+    existing_pdf = tmp_path / "data" / "raw" / "existing.pdf"
+    existing_pdf.parent.mkdir(parents=True)
+    existing_pdf.write_bytes(b"%PDF-1.4\n")
+    existing_manifest = tmp_path / "data" / "corpus.jsonl"
+    _write_manifest(
+        existing_manifest,
+        [
+            {
+                "path": "raw/existing.pdf",
+                "title": "Existing Grey Lit",
+                "url": "https://example.gov/report.pdf",
+                "license_class": "public",
+                "source": "gov",
+            }
+        ],
+    )
+
+    c1 = tmp_path / "c1"
+    c2 = tmp_path / "c2"
+    for folder, name in [(c1, "a.pdf"), (c1, "b.pdf"), (c2, "c.pdf")]:
+        p = folder / "pdfs" / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"%PDF-1.4\n")
+
+    _write_manifest(
+        c1 / "corpus.jsonl",
+        [
+            {
+                "path": "pdfs/a.pdf",
+                "title": "Different Title Same URL as Existing",
+                "url": "https://example.gov/report.pdf#page=1",
+                "license_class": "public",
+                "source": "campaign:c1",
+            },
+            {
+                "path": "pdfs/b.pdf",
+                "title": "Unique Grey Lit One",
+                "url": "https://example.gov/unique.pdf",
+                "license_class": "public",
+                "source": "campaign:c1",
+            },
+        ],
+    )
+    _write_manifest(
+        c2 / "corpus.jsonl",
+        [
+            {
+                "path": "pdfs/c.pdf",
+                "title": "Sibling Duplicate URL",
+                "url": "https://example.gov/unique.pdf",
+                "license_class": "public",
+                "source": "campaign:c2",
+            }
+        ],
+    )
+
+    out = tmp_path / "merged.jsonl"
+    report = merge_campaigns([c1, c2], output_manifest=out, against_manifest=existing_manifest)
+    assert report.kept == 1
+    assert report.skipped_existing_corpus == 1
+    assert report.duplicate_urls == 1
+
+
+def test_cli_campaign_merge_prints_lint_errors_and_exits_nonzero(tmp_path: Path) -> None:
+    c1 = tmp_path / "c1"
+    _write_manifest(
+        c1 / "corpus.jsonl",
+        [
+            {
+                "path": "pdfs/missing.pdf",
+                "title": "Missing PDF Target",
+                "doi": "10.1000/missing",
+                "license_class": "public",
+                "source": "campaign:c1",
+            }
+        ],
+    )
+    out = tmp_path / "merged.jsonl"
+    res = runner.invoke(
+        app,
+        [
+            "campaign",
+            "merge",
+            "--campaign-dir",
+            str(c1),
+            "--against",
+            str(tmp_path / "nonexistent.jsonl"),
+            "--output",
+            str(out),
+        ],
+    )
+    assert res.exit_code == 1
+    assert "Line 1" in res.output

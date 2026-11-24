@@ -2059,6 +2059,11 @@ def campaign_needs_access(
             f"[green]{len(intake_report.accepted)} accepted[/green], "
             f"[red]{len(intake_report.rejected_invalid_pdf)} rejected[/red]."
         )
+        if intake_report.unmatched_files:
+            console.print(
+                "[yellow]Unmatched PDFs in restricted/:[/yellow] "
+                + ", ".join(intake_report.unmatched_files)
+            )
         if intake_report.manifest_path is not None:
             console.print(f"Manifest: [bold]{intake_report.manifest_path}[/bold]")
         if intake_report.rejected_invalid_pdf:
@@ -2150,6 +2155,8 @@ def campaign_merge(
     )
     console.print(f"Manifest written to [bold]{report.output_manifest}[/bold].")
     if report.lint_report is not None and not report.lint_report.ok:
+        for finding in report.lint_report.errors:
+            console.print(f"[red]Line {finding.line} ({finding.code}): {finding.message}[/red]")
         raise typer.Exit(1)
 
 
@@ -2212,6 +2219,9 @@ def campaign_grey_lit(
         console.print(
             f"PDFs: [green]{downloaded} verified[/green], [red]{rejected} rejected/failed[/red]."
         )
+        console.print(f"Manifest: [bold]{campaign_dir / 'corpus.jsonl'}[/bold]")
+        if rejected:
+            raise typer.Exit(1)
     console.print(f"State: [bold]{state.path}[/bold]")
 
 

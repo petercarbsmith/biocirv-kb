@@ -7,13 +7,21 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from sci_rag.campaigns.access_queue import build_campaign_manifest_items
 from sci_rag.campaigns.dedup import canonical_url
 from sci_rag.campaigns.discovery import CandidateWork, DiscoveryReport, normalize_doi
-from sci_rag.campaigns.download import DownloadOutcome, _valid_existing_pdf, pdf_filename
+from sci_rag.campaigns.download import (
+    DownloadOutcome,
+    _content_length,
+    _valid_existing_pdf,
+    pdf_filename,
+)
 from sci_rag.campaigns.http import PoliteHttpClient
+from sci_rag.campaigns.manifest import write_campaign_manifest
 from sci_rag.campaigns.state import CampaignState
 from sci_rag.licensing import UNKNOWN_CLASS, normalize_license_class
 
@@ -40,8 +48,9 @@ class GreyLitEntry(BaseModel):
     @classmethod
     def _validate_url(cls, value: str) -> str:
         cleaned = value.strip()
-        if not cleaned.startswith(("http://", "https://")):
-            raise ValueError("grey-lit url must start with http:// or https://")
+        parts = urlsplit(cleaned)
+        if parts.scheme.lower() not in {"http", "https"} or not parts.netloc:
+            raise ValueError("grey-lit url must be a valid http:// or https:// URL")
         return cleaned
 
     @field_validator("title")
@@ -116,23 +125,40 @@ async def fetch_grey_lit_pdfs(
     *,
     client: PoliteHttpClient,
     max_pdf_bytes: int = 25 * 1024 * 1024,
+    write_manifest: bool = True,
 ) -> list[DownloadOutcome]:
-    """Download and verify PDFs for discovered grey-literature entries with a direct URL."""
+    """Download, verify, and manifest PDFs for discovered grey-literature URLs."""
     state = CampaignState(campaign_dir / "state.jsonl")
     pdf_dir = campaign_dir / "pdfs"
     pdf_dir.mkdir(parents=True, exist_ok=True)
     outcomes: list[DownloadOutcome] = []
 
-    urls_by_key: dict[str, str] = {}
+    discovered_meta: dict[str, dict[str, Any]] = {}
     for record in state.records:
         if record.status == "discovered":
             raw_url = record.payload.get("url")
             if isinstance(raw_url, str) and raw_url.startswith(("http://", "https://")):
-                urls_by_key[record.doi] = raw_url
+                discovered_meta[record.doi] = dict(record.payload)
 
-    for work_key, url in urls_by_key.items():
+    for work_key, meta in discovered_meta.items():
+        url = str(meta["url"])
         target = pdf_dir / pdf_filename(work_key)
         if _valid_existing_pdf(target, max_bytes=max_pdf_bytes):
+            latest = state.latest.get(work_key)
+            if latest is None or latest.status != "downloaded":
+                sha256 = hashlib.sha256(target.read_bytes()).hexdigest()
+                state.append(
+                    doi=work_key,
+                    status="downloaded",
+                    payload={
+                        "path": str(target),
+                        "sha256": sha256,
+                        "url": url,
+                        "source": "grey_lit",
+                        "license_class": meta.get("license_class", UNKNOWN_CLASS),
+                        "license_source": meta.get("license_source", "grey_lit"),
+                    },
+                )
             outcomes.append(
                 DownloadOutcome(
                     doi=work_key,
@@ -162,35 +188,45 @@ async def fetch_grey_lit_pdfs(
                     )
                     continue
 
+                content_length = _content_length(response.headers.get("content-length"))
+                if content_length is not None and content_length > max_pdf_bytes:
+                    raise ValueError(f"PDF exceeds {max_pdf_bytes} byte limit")
+
                 total = 0
-                chunks: list[bytes] = []
-                async for chunk in response.aiter_bytes():
-                    total += len(chunk)
-                    if total > max_pdf_bytes:
-                        raise ValueError(f"PDF exceeds {max_pdf_bytes} byte limit")
-                    chunks.append(chunk)
-                data = b"".join(chunks)
-                if not data.startswith(b"%PDF-"):
-                    outcomes.append(
-                        DownloadOutcome(
-                            doi=work_key,
-                            status="rejected",
-                            detail="response did not start with %PDF- signature",
-                        )
-                    )
-                    state.append(
-                        doi=work_key,
-                        status="download_rejected",
-                        payload={"url": url, "reason": "missing %PDF- signature"},
-                    )
-                    continue
-                part.write_bytes(data)
+                header_buf = bytearray()
+                hasher = hashlib.sha256()
+                with part.open("wb") as handle:
+                    async for chunk in response.aiter_bytes():
+                        if not chunk:
+                            continue
+                        total += len(chunk)
+                        if total > max_pdf_bytes:
+                            raise ValueError(f"PDF exceeds {max_pdf_bytes} byte limit")
+                        if len(header_buf) < 5:
+                            need = 5 - len(header_buf)
+                            header_buf.extend(chunk[:need])
+                            if len(header_buf) >= 5 and not bytes(header_buf).startswith(b"%PDF-"):
+                                raise _NotPdfSignatureError(
+                                    "response did not start with %PDF- signature"
+                                )
+                        hasher.update(chunk)
+                        handle.write(chunk)
+
+                if not bytes(header_buf).startswith(b"%PDF-"):
+                    raise _NotPdfSignatureError("response did not start with %PDF- signature")
+
                 part.replace(target)
-                sha256 = hashlib.sha256(data).hexdigest()
                 state.append(
                     doi=work_key,
                     status="downloaded",
-                    payload={"path": str(target), "sha256": sha256, "url": url},
+                    payload={
+                        "path": str(target),
+                        "sha256": hasher.hexdigest(),
+                        "url": url,
+                        "source": "grey_lit",
+                        "license_class": meta.get("license_class", UNKNOWN_CLASS),
+                        "license_source": meta.get("license_source", "grey_lit"),
+                    },
                 )
                 outcomes.append(
                     DownloadOutcome(
@@ -200,15 +236,34 @@ async def fetch_grey_lit_pdfs(
                         detail="verified grey-lit PDF",
                     )
                 )
-        except Exception as exc:
-            if part.exists():
-                part.unlink(missing_ok=True)
-            outcomes.append(
-                DownloadOutcome(
-                    doi=work_key,
-                    status="failed",
-                    detail=f"{type(exc).__name__}: {exc}",
-                )
+        except _NotPdfSignatureError as exc:
+            part.unlink(missing_ok=True)
+            outcomes.append(DownloadOutcome(doi=work_key, status="rejected", detail=str(exc)))
+            state.append(
+                doi=work_key,
+                status="download_rejected",
+                payload={"url": url, "reason": str(exc)},
             )
+        except Exception as exc:
+            part.unlink(missing_ok=True)
+            detail = f"{type(exc).__name__}: {exc}"
+            state.append(
+                doi=work_key,
+                status="download_failed",
+                payload={"url": url, "error": detail},
+            )
+            outcomes.append(DownloadOutcome(doi=work_key, status="failed", detail=detail))
+
+    if write_manifest:
+        items = build_campaign_manifest_items(state, max_pdf_bytes=max_pdf_bytes)
+        write_campaign_manifest(
+            campaign_dir / "corpus.jsonl",
+            items,
+            source=f"campaign:{campaign_dir.name}",
+        )
 
     return outcomes
+
+
+class _NotPdfSignatureError(ValueError):
+    pass

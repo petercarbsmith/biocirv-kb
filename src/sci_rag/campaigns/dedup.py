@@ -65,13 +65,17 @@ def merge_campaigns(
         raise ValueError("title_threshold must be between 0.5 and 1.0")
 
     report = MergeReport(output_manifest=output_manifest)
-    seen_keys: set[str] = set()
-    seen_urls: set[str] = set()
-    seen_titles: list[str] = []
+    existing_keys: set[str] = set()
+    existing_urls: set[str] = set()
+    existing_titles: list[str] = []
 
     if against_manifest is not None and against_manifest.exists():
         for entry in load_manifest(against_manifest):
-            _index_entry(entry, seen_keys, seen_urls, seen_titles)
+            _index_entry(entry, existing_keys, existing_urls, existing_titles)
+
+    merged_keys: set[str] = set()
+    merged_urls: set[str] = set()
+    merged_titles: list[str] = []
 
     kept_entries: list[CorpusEntry] = []
     for cdir in campaign_dirs:
@@ -80,42 +84,46 @@ def merge_campaigns(
             continue
         report.sources_merged.append(cdir.name)
         for entry in load_manifest(manifest_path):
+            if (
+                _duplicate_reason(
+                    entry,
+                    seen_keys=existing_keys,
+                    seen_urls=existing_urls,
+                    seen_titles=existing_titles,
+                    title_threshold=title_threshold,
+                )
+                is not None
+            ):
+                report.skipped_existing_corpus += 1
+                continue
+
             reason = _duplicate_reason(
                 entry,
-                seen_keys=seen_keys,
-                seen_urls=seen_urls,
-                seen_titles=seen_titles,
+                seen_keys=merged_keys,
+                seen_urls=merged_urls,
+                seen_titles=merged_titles,
                 title_threshold=title_threshold,
             )
             if reason == "doi":
-                if against_manifest is not None and _in_existing(
-                    entry, against_manifest, mode="doi"
-                ):
-                    report.skipped_existing_corpus += 1
-                else:
-                    report.duplicate_dois += 1
+                report.duplicate_dois += 1
                 continue
             if reason == "url":
                 report.duplicate_urls += 1
                 continue
             if reason == "title":
-                if against_manifest is not None and _in_existing(
-                    entry, against_manifest, mode="title", threshold=title_threshold
-                ):
-                    report.skipped_existing_corpus += 1
-                else:
-                    report.duplicate_titles += 1
+                report.duplicate_titles += 1
                 continue
 
-            _index_entry(entry, seen_keys, seen_urls, seen_titles)
+            _index_entry(entry, merged_keys, merged_urls, merged_titles)
             kept_entries.append(entry)
 
     output_manifest.parent.mkdir(parents=True, exist_ok=True)
+    base_dir = output_manifest.parent.resolve()
     temporary = output_manifest.with_suffix(output_manifest.suffix + ".part")
     with temporary.open("w", encoding="utf-8") as handle:
         for entry in kept_entries:
             row = entry.model_dump(mode="json")
-            row["path"] = os.path.relpath(entry.path, output_manifest.parent)
+            row["path"] = os.path.relpath(entry.path.resolve(), base_dir)
             handle.write(json.dumps(row, sort_keys=True) + "\n")
         handle.flush()
     temporary.replace(output_manifest)
@@ -164,26 +172,3 @@ def _duplicate_reason(
             if title_similarity(norm_title, existing) >= title_threshold:
                 return "title"
     return None
-
-
-def _in_existing(
-    entry: CorpusEntry,
-    against_manifest: Path,
-    *,
-    mode: str,
-    threshold: float = 0.92,
-) -> bool:
-    if not against_manifest.exists():
-        return False
-    existing_entries = load_manifest(against_manifest)
-    if mode == "doi" and entry.doi:
-        key = normalize_work_key(entry.doi)
-        return any(e.doi is not None and normalize_work_key(e.doi) == key for e in existing_entries)
-    if mode == "title":
-        norm_title = normalize_title_for_dedup(entry.title)
-        return any(
-            title_similarity(norm_title, normalize_title_for_dedup(e.title)) >= threshold
-            for e in existing_entries
-            if len(normalize_title_for_dedup(e.title)) >= 12
-        )
-    return False

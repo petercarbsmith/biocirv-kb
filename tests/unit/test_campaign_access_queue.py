@@ -101,7 +101,107 @@ def test_intake_restricted_pdfs_validates_pdf_and_enforces_restricted_license(
     entries = load_manifest(report.manifest_path)
     assert len(entries) == 1
     assert entries[0].license_class == "restricted"
-    assert entries[0].license_source == "unpaywall:institutional_access_intake"
+    assert entries[0].license_source == "institutional_access_intake"
+
+
+def test_intake_restricted_preserves_rights_across_reruns_and_mixed_sources(
+    tmp_path: Path,
+) -> None:
+    cdir = tmp_path / "mixed_theme"
+    state = CampaignState(cdir / "state.jsonl")
+
+    # 1. Paywalled work with stale Unpaywall resolution ("open_commercial" or "unknown").
+    state.append(
+        doi="10.1000/paywalled",
+        status="discovered",
+        payload={"doi": "10.1000/paywalled", "title": "Paywalled", "authors": []},
+    )
+    state.append(
+        doi="10.1000/paywalled",
+        status="resolved",
+        payload={
+            "resolution": {
+                "doi": "10.1000/paywalled",
+                "is_oa": True,
+                "oa_status": "hybrid",
+                "license_string": "cc-by",
+                "license_class": "open_commercial",
+                "pdf_url": "https://example.org/broken.pdf",
+                "landing_page_url": "https://example.org/broken",
+            }
+        },
+    )
+
+    # 2. OA work already downloaded.
+    oa_pdf = cdir / "pdfs" / pdf_filename("10.1000/oa_ok")
+    _write_pdf(oa_pdf)
+    state.append(
+        doi="10.1000/oa_ok",
+        status="discovered",
+        payload={"doi": "10.1000/oa_ok", "title": "OA Ok", "authors": []},
+    )
+    state.append(
+        doi="10.1000/oa_ok",
+        status="resolved",
+        payload={
+            "resolution": {
+                "doi": "10.1000/oa_ok",
+                "is_oa": True,
+                "oa_status": "gold",
+                "license_string": "cc-by",
+                "license_class": "open_commercial",
+                "pdf_url": "https://example.org/oa.pdf",
+                "landing_page_url": "https://example.org/oa",
+            }
+        },
+    )
+    state.append(doi="10.1000/oa_ok", status="downloaded", payload={"path": str(oa_pdf)})
+
+    # 3. Grey-lit work already downloaded with public license.
+    grey_pdf = cdir / "pdfs" / pdf_filename("url:abcd1234")
+    _write_pdf(grey_pdf)
+    state.append(
+        doi="url:abcd1234",
+        status="discovered",
+        payload={
+            "doi": "url:abcd1234",
+            "title": "Public Report",
+            "authors": [],
+            "source": "grey_lit",
+            "url": "https://example.gov/report.pdf",
+            "license_class": "public",
+            "license_source": "us_gov",
+        },
+    )
+    state.append(
+        doi="url:abcd1234",
+        status="downloaded",
+        payload={
+            "path": str(grey_pdf),
+            "source": "grey_lit",
+            "url": "https://example.gov/report.pdf",
+            "license_class": "public",
+            "license_source": "us_gov",
+        },
+    )
+
+    # Place restricted PDF + one unmatched typo PDF.
+    _write_pdf(cdir / "restricted" / pdf_filename("10.1000/paywalled"))
+    _write_pdf(cdir / "restricted" / "typo_filename.pdf")
+
+    first = intake_restricted_pdfs(cdir)
+    assert first.accepted == ["10.1000/paywalled"]
+    assert first.unmatched_files == ["typo_filename.pdf"]
+
+    # Re-run intake_restricted_pdfs(); restricted must stay restricted, OA stays open_commercial,
+    # and grey-lit stays public.
+    second = intake_restricted_pdfs(cdir)
+    assert second.manifest_path is not None
+    by_title = {e.title: e for e in load_manifest(second.manifest_path)}
+    assert by_title["Paywalled"].license_class == "restricted"
+    assert by_title["OA Ok"].license_class == "open_commercial"
+    assert by_title["Public Report"].license_class == "public"
+    assert by_title["Public Report"].doi is None
 
 
 def test_cli_campaign_needs_access_export_and_intake(tmp_path: Path) -> None:
