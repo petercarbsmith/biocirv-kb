@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import quote, unquote
 
+import httpx
+
 OPENALEX_WORKS_URL = "https://api.openalex.org/works"
 CROSSREF_WORKS_URL = "https://api.crossref.org/works"
 OSTI_RECORDS_URL = "https://www.osti.gov/api/v1/records"
@@ -230,8 +232,7 @@ async def discover_by_osti(
     page = 1
 
     while len(report.works) < new_result_limit:
-        batch_size = min(rows, new_result_limit - len(report.works))
-        params: dict[str, str | int] = {"q": topic, "rows": batch_size, "page": page}
+        params: dict[str, str | int] = {"q": topic, "rows": rows, "page": page}
         payload = await _fetch_json_value(client, OSTI_RECORDS_URL, params=params)
         if isinstance(payload, dict) and isinstance(payload.get("records"), list):
             raw_results = payload["records"]
@@ -255,7 +256,7 @@ async def discover_by_osti(
             if len(report.works) == new_result_limit:
                 break
 
-        if len(raw_results) < batch_size:
+        if len(raw_results) < rows:
             break
         page += 1
 
@@ -292,11 +293,13 @@ async def snowball_from_dois(
             report.malformed_records += 1
             continue
         if doi in seen_seeds:
+            report.duplicate_records += 1
             continue
         seen_seeds.add(doi)
         seed_dois.append(doi)
 
     seen: set[str] = set(seen_seeds)
+    seen_ref_ids: set[str] = set()
     select_fields = (
         "doi,title,abstract_inverted_index,publication_year,authorships,primary_location,"
         "open_access,best_oa_location"
@@ -308,28 +311,37 @@ async def snowball_from_dois(
         seed_params: dict[str, str | int] = {"select": "id,doi,referenced_works"}
         if api_key:
             seed_params["api_key"] = api_key
-        seed_work = await client.get_json(
-            f"{OPENALEX_WORKS_URL}/https://doi.org/{quote(seed_doi, safe='')}",
-            params=seed_params,
-        )
+        try:
+            seed_work = await client.get_json(
+                f"{OPENALEX_WORKS_URL}/doi:{quote(seed_doi, safe='/')}",
+                params=seed_params,
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                report.malformed_records += 1
+                continue
+            raise
         openalex_id = _short_openalex_id(seed_work.get("id"))
         if openalex_id is None:
             report.malformed_records += 1
             continue
 
         if direction in {"backward", "both"} and len(report.works) < max_results:
-            ref_ids = [
-                short_id
-                for raw_ref in (seed_work.get("referenced_works") or [])
-                if (short_id := _short_openalex_id(raw_ref)) is not None
-            ]
+            raw_refs = seed_work.get("referenced_works")
+            ref_ids: list[str] = []
+            if isinstance(raw_refs, list):
+                for raw_ref in raw_refs:
+                    short_id = _short_openalex_id(raw_ref)
+                    if short_id is not None and short_id not in seen_ref_ids:
+                        seen_ref_ids.add(short_id)
+                        ref_ids.append(short_id)
             for start in range(0, len(ref_ids), 50):
                 if len(report.works) >= max_results:
                     break
                 batch = ref_ids[start : start + 50]
                 await _collect_openalex_filter(
                     client,
-                    filter_expr=f"openalex_id:{'|'.join(batch)}",
+                    filter_expr=f"openalex:{'|'.join(batch)}",
                     select_fields=select_fields,
                     max_results=max_results,
                     per_page=min(per_page, 50),
@@ -457,8 +469,10 @@ def _candidate_from_osti(raw: Any) -> CandidateWork | None:
 
     year: int | None = None
     pub_date = raw.get("publication_date")
-    if isinstance(pub_date, str) and len(pub_date) >= 4 and pub_date[:4].isdigit():
-        year = int(pub_date[:4])
+    if isinstance(pub_date, str):
+        year_match = re.search(r"\b((?:19|20)\d{2})\b", pub_date)
+        if year_match:
+            year = int(year_match.group(1))
 
     journal = raw.get("journal_name")
     if not isinstance(journal, str) or not journal.strip():

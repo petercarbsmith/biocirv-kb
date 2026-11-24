@@ -1711,13 +1711,26 @@ def campaign_build(
 @campaign_app.command("screen")
 def campaign_screen(
     name: str = typer.Option(..., "--name", help="Campaign directory name to screen."),
-    criteria_file: Path = typer.Option(
-        ...,
+    criteria_file: Path | None = typer.Option(
+        None,
         "--criteria-file",
         exists=True,
         dir_okay=False,
         readable=True,
         help="Plain-text inclusion and exclusion criteria.",
+    ),
+    themes_file: Path | None = typer.Option(
+        None,
+        "--themes-file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Validated themes.yaml to derive geo-scoped screening criteria.",
+    ),
+    theme: str | None = typer.Option(
+        None,
+        "--theme",
+        help="Theme id in --themes-file (defaults to --name).",
     ),
     confidence_threshold: float = typer.Option(
         0.8,
@@ -1754,9 +1767,25 @@ def campaign_screen(
         raise typer.BadParameter(
             f"Campaign {campaign_dir.name!r} has no discovered works. Run campaign discover first."
         )
-    criteria = criteria_file.read_text(encoding="utf-8").strip()
-    if not criteria:
-        raise typer.BadParameter("The criteria file must not be empty.")
+    if (criteria_file is None) == (themes_file is None):
+        raise typer.BadParameter("Provide exactly one of --criteria-file or --themes-file.")
+    if criteria_file is not None:
+        criteria = criteria_file.read_text(encoding="utf-8").strip()
+        if not criteria:
+            raise typer.BadParameter("The criteria file must not be empty.")
+    else:
+        assert themes_file is not None
+        from sci_rag.campaigns.themes import build_screening_criteria, load_themes
+
+        try:
+            loaded_themes = load_themes(themes_file)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        target_theme_id = theme or name
+        matched = next((t for t in loaded_themes.themes if t.id == target_theme_id), None)
+        if matched is None:
+            raise typer.BadParameter(f"Theme {target_theme_id!r} not found in {themes_file}.")
+        criteria = build_screening_criteria(matched, loaded_themes)
     settings = get_settings()
     report_path = campaign_dir / "screening-report.json"
     report = run_async(
@@ -1903,7 +1932,10 @@ def campaign_plan(
     from sci_rag.campaigns.http import PoliteHttpClient
     from sci_rag.campaigns.themes import load_themes, run_theme_plan
 
-    loaded = load_themes(themes_file)
+    try:
+        loaded = load_themes(themes_file)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
 
     async def run():  # type: ignore[no-untyped-def]
         async with PoliteHttpClient(mailto=mailto) as client:
@@ -1916,7 +1948,10 @@ def campaign_plan(
                 api_key=os.environ.get("OPENALEX_API_KEY") or None,
             )
 
-    report = run_async(run())
+    try:
+        report = run_async(run())
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     table = Table(title=f"Theme plan: {loaded.domain_name}")
     table.add_column("Theme")
     table.add_column("Status")
@@ -1925,6 +1960,8 @@ def campaign_plan(
     for res in report.results:
         table.add_row(res.theme_id, res.status, str(res.discovered_new), res.error or "")
     console.print(table)
+    if report.failed:
+        raise typer.Exit(1)
 
 
 @campaign_app.command("coverage")
@@ -1956,7 +1993,10 @@ def campaign_coverage(
         write_coverage_report,
     )
 
-    loaded = load_themes(themes_file)
+    try:
+        loaded = load_themes(themes_file)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     report = build_coverage_report(loaded, campaign_root=campaign_root)
     write_coverage_report(report, output)
 

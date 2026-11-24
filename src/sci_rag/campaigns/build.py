@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from sci_rag.campaigns.discovery import CandidateWork, normalize_doi
+from sci_rag.campaigns.discovery import CandidateWork, normalize_doi, normalize_work_key
 from sci_rag.campaigns.download import DownloadOutcome, download_pdf
 from sci_rag.campaigns.http import PoliteHttpClient
 from sci_rag.campaigns.manifest import ManifestItem, write_campaign_manifest
@@ -102,21 +102,32 @@ async def build_campaign(
     for work in works:
         resolution = cached.get(work.doi)
         if resolution is None:
-            try:
-                resolution = await resolve_unpaywall(
-                    client,
-                    work.doi,
-                    base_url=unpaywall_base_url,
-                    email=getattr(client, "mailto", None),
-                )
-            except Exception as exc:
-                report.failed += 1
-                state.append(
+            if normalize_doi(work.doi) is None:
+                resolution = OaResolution(
                     doi=work.doi,
-                    status="resolution_failed",
-                    payload={"error": _safe_error(exc)},
+                    is_oa=False,
+                    oa_status=None,
+                    license_string=None,
+                    license_class="unknown",
+                    pdf_url=None,
+                    landing_page_url=None,
                 )
-                continue
+            else:
+                try:
+                    resolution = await resolve_unpaywall(
+                        client,
+                        work.doi,
+                        base_url=unpaywall_base_url,
+                        email=getattr(client, "mailto", None),
+                    )
+                except Exception as exc:
+                    report.failed += 1
+                    state.append(
+                        doi=work.doi,
+                        status="resolution_failed",
+                        payload={"error": _safe_error(exc)},
+                    )
+                    continue
             state.append(
                 doi=work.doi,
                 status="resolved",
@@ -169,7 +180,7 @@ def load_discovered_candidates(state: CampaignState) -> list[CandidateWork]:
 
 
 def _candidate_from_payload(payload: dict[str, Any], *, expected_doi: str) -> CandidateWork:
-    doi = normalize_doi(payload.get("doi", ""))
+    doi = normalize_work_key(payload.get("doi", ""))
     authors = payload.get("authors", [])
     year = payload.get("year")
     if doi != expected_doi:

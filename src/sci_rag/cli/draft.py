@@ -751,9 +751,9 @@ def draft_prompts_command(
 @draft_app.command("themes")
 def draft_themes_command(
     folder: Path | None = typer.Option(
-        Path("data/raw"),
+        None,
         "--folder",
-        help="Folder of seed documents to ground theme drafting.",
+        help="Folder of seed documents to sample instead of the ingested corpus.",
     ),
     guidance: str | None = typer.Option(
         None,
@@ -780,6 +780,11 @@ def draft_themes_command(
         "--apply",
         help="Write domain/themes.yaml directly, with no .proposed file to review.",
     ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Validate and summarize the drafted themes without writing a file.",
+    ),
 ) -> None:
     """Draft thematic search queries, screening criteria, and page budgets."""
     from sci_rag.campaigns.themes import (
@@ -792,6 +797,12 @@ def draft_themes_command(
     from sci_rag.domain import load_domain
     from sci_rag.draft import DraftError, proposed_path, read_reply
 
+    if apply and dry_run:
+        raise typer.BadParameter("--apply and --dry-run ask for opposite things")
+    if folder is not None and not folder.exists():
+        _fail(f"Folder not found: {folder}")
+        return
+
     settings = get_settings()
     try:
         domain = load_domain(settings.domain_dir)
@@ -799,11 +810,7 @@ def draft_themes_command(
         _fail(str(exc))
         return
 
-    passages = (
-        _gather_passages(folder, count=12)
-        if (from_file is None or print_prompt) and folder and folder.exists()
-        else []
-    )
+    passages = _gather_passages(folder, count=12) if (from_file is None or print_prompt) else []
 
     if print_prompt:
         print(
@@ -836,6 +843,14 @@ def draft_themes_command(
         _fail(str(exc))
         return
 
+    console.print(
+        f"Drafted {len(themes_file.themes)} themes for [bold]{themes_file.domain_name}[/bold] "
+        f"({themes_file.year_min}-{themes_file.year_max})."
+    )
+    if dry_run:
+        console.print("[yellow]Dry run. Nothing was written.[/yellow]")
+        return
+
     canonical = settings.domain_dir / "themes.yaml"
     target = output or (canonical if apply else proposed_path(canonical))
     save_themes(
@@ -845,9 +860,5 @@ def draft_themes_command(
             "# Drafted thematic taxonomy and campaign budgets.\n"
             "# Review queries, geo_scope, and Phase 1/2 budgets before running `campaign plan`."
         ),
-    )
-    console.print(
-        f"Drafted {len(themes_file.themes)} themes for [bold]{themes_file.domain_name}[/bold] "
-        f"({themes_file.year_min}-{themes_file.year_max})."
     )
     console.print(f"Written to [bold]{target}[/bold].")

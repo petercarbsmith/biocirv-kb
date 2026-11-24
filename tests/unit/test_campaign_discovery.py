@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from sci_rag.campaigns.discovery import (
@@ -182,17 +183,17 @@ async def test_osti_discovery_handles_doi_and_non_doi_records(tmp_path: Path) ->
         {
             "osti_id": 1987654,
             "doi": "10.2172/1987654",
-            "title": "Almond Residue Gasification",
+            "title": "Sample Technical Report One",
             "authors": ["Doe, Jane"],
             "publication_date": "2024-03-01",
-            "description": "Gasification of almond shells.",
-            "research_orgs": ["LBNL"],
+            "description": "Technical evaluation summary.",
+            "research_orgs": ["National Lab"],
         },
         {
             "osti_id": "2001234",
-            "title": "San Joaquin Valley Biomass Report",
+            "title": "Regional Synthesis Report",
             "authors": ["Smith, John"],
-            "publication_date": "2025",
+            "publication_date": "05/12/2025",
             "description": "Regional assessment.",
         },
         {"title": "Missing IDs"},
@@ -200,19 +201,51 @@ async def test_osti_discovery_handles_doi_and_non_doi_records(tmp_path: Path) ->
     state = CampaignState(tmp_path / "state.jsonl")
     client = OstiStubClient([page1])
 
-    report = await discover_by_osti(client, "almond biomass", max_results=10, rows=5, state=state)
+    report = await discover_by_osti(client, "open science", max_results=10, rows=5, state=state)
 
     assert [work.doi for work in report.works] == ["10.2172/1987654", "osti:2001234"]
     assert report.malformed_records == 1
-    assert report.works[0].journal == "LBNL"
+    assert report.works[0].journal == "National Lab"
     assert report.works[1].year == 2025
     assert state.is_processed("osti:2001234")
 
 
 @pytest.mark.asyncio
+async def test_osti_discovery_keeps_rows_constant_across_pages_and_validates_envelopes() -> None:
+    class OstiStubClient(StubClient):
+        async def get_json_value(
+            self, url: str, *, params: dict[str, str | int] | None = None
+        ) -> Any:
+            self.calls.append((url, dict(params or {})))
+            return self.responses.pop(0)
+
+    page1 = {
+        "records": [
+            {"osti_id": 101, "title": "First"},
+            {"osti_id": 102, "title": "Second"},
+        ]
+    }
+    page2 = [
+        {"osti_id": 103, "title": "Third"},
+        {"osti_id": 104, "title": "Fourth"},
+    ]
+    client = OstiStubClient([page1, page2])
+
+    report = await discover_by_osti(client, "energy", max_results=3, rows=2)
+
+    assert [work.doi for work in report.works] == ["osti:101", "osti:102", "osti:103"]
+    assert [params["rows"] for _url, params in client.calls] == [2, 2]
+    assert [params["page"] for _url, params in client.calls] == [1, 2]
+
+    bad_client = OstiStubClient([{"unexpected": "shape"}])
+    with pytest.raises(ValueError, match="OSTI response must be a list"):
+        await discover_by_osti(bad_client, "energy", max_results=5, rows=2)
+
+
+@pytest.mark.asyncio
 async def test_snowball_from_dois_collects_backward_and_forward_citations(tmp_path: Path) -> None:
     doi_file = tmp_path / "seeds.txt"
-    doi_file.write_text("10.7717/peerj.4375\n", encoding="utf-8")
+    doi_file.write_text("10.7717/peerj.4375\n10.7717/peerj.4375\n", encoding="utf-8")
 
     seed_work = {
         "id": "https://openalex.org/W100",
@@ -252,7 +285,50 @@ async def test_snowball_from_dois_collects_backward_and_forward_citations(tmp_pa
     )
 
     assert [work.doi for work in report.works] == ["10.1000/ref1", "10.1000/cite1"]
-    assert report.duplicate_records == 1
-    assert client.calls[1][1]["filter"] == "openalex_id:W200"
+    assert report.duplicate_records == 2
+    assert client.calls[0][0].endswith("/doi:10.7717/peerj.4375")
+    assert client.calls[1][1]["filter"] == "openalex:W200"
     assert client.calls[2][1]["filter"] == "cites:W100"
     assert state.is_processed("10.1000/cite1")
+
+
+@pytest.mark.asyncio
+async def test_snowball_batches_over_50_refs_handles_404_and_validates_direction(
+    tmp_path: Path,
+) -> None:
+    doi_file = tmp_path / "seeds.txt"
+    doi_file.write_text("10.1000/missing\n10.1000/seed\n", encoding="utf-8")
+
+    class SnowballClient(StubClient):
+        async def get_json(
+            self, url: str, *, params: dict[str, str | int] | None = None
+        ) -> dict[str, Any]:
+            self.calls.append((url, dict(params or {})))
+            nxt = self.responses.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            return nxt
+
+    req = httpx.Request("GET", "https://api.openalex.org/works/doi:10.1000/missing")
+    not_found = httpx.HTTPStatusError("404", request=req, response=httpx.Response(404, request=req))
+    refs = [f"https://openalex.org/W{idx}" for idx in range(51)]
+    seed_work = {"id": "https://openalex.org/W10", "referenced_works": refs}
+    batch1 = {
+        "results": [{"doi": "https://doi.org/10.1000/r1", "title": "R1"}],
+        "meta": {"next_cursor": None},
+    }
+    batch2 = {
+        "results": [{"doi": "https://doi.org/10.1000/r2", "title": "R2"}],
+        "meta": {"next_cursor": None},
+    }
+    client = SnowballClient([not_found, seed_work, batch1, batch2])
+
+    report = await snowball_from_dois(client, doi_file, direction="backward", max_results=10)
+
+    assert [w.doi for w in report.works] == ["10.1000/r1", "10.1000/r2"]
+    assert report.malformed_records == 1
+    assert client.calls[2][1]["filter"].startswith("openalex:W0|")
+    assert client.calls[3][1]["filter"] == "openalex:W50"
+
+    with pytest.raises(ValueError, match="direction"):
+        await snowball_from_dois(client, doi_file, direction="sideways")
