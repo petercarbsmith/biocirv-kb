@@ -107,6 +107,8 @@ async def discover_by_topic(
     per_page: int = 100,
     state: CampaignStateSink | None = None,
     api_key: str | None = None,
+    year_min: int | None = None,
+    year_max: int | None = None,
 ) -> DiscoveryReport:
     """Page OpenAlex by cursor and return normalized, unique DOI records."""
     topic = " ".join(topic.split())
@@ -140,6 +142,10 @@ async def discover_by_topic(
         }
         if api_key:
             params["api_key"] = api_key
+        if year_min is not None or year_max is not None:
+            lo = str(year_min) if year_min is not None else ""
+            hi = str(year_max) if year_max is not None else ""
+            params["filter"] = f"publication_year:{lo}-{hi}"
         payload = await client.get_json(OPENALEX_WORKS_URL, params=params)
         raw_results = payload.get("results")
         if not isinstance(raw_results, list):
@@ -214,6 +220,8 @@ async def discover_by_osti(
     max_results: int = 100,
     rows: int = 50,
     state: CampaignStateSink | None = None,
+    year_min: int | None = None,
+    year_max: int | None = None,
 ) -> DiscoveryReport:
     """Page DOE OSTI.gov records and return normalized, unique candidate works."""
     topic = " ".join(topic.split())
@@ -233,6 +241,10 @@ async def discover_by_osti(
 
     while len(report.works) < new_result_limit:
         params: dict[str, str | int] = {"q": topic, "rows": rows, "page": page}
+        if year_min is not None:
+            params["publication_date_start"] = f"01/01/{year_min}"
+        if year_max is not None:
+            params["publication_date_end"] = f"12/31/{year_max}"
         payload = await _fetch_json_value(client, OSTI_RECORDS_URL, params=params)
         if isinstance(payload, dict) and isinstance(payload.get("records"), list):
             raw_results = payload["records"]

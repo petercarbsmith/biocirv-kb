@@ -50,6 +50,7 @@ class ThemeConfig(BaseModel):
     queries: list[str] = Field(min_length=1)
     sources: list[Literal["openalex", "osti", "grey_lit"]] = Field(default_factory=_default_sources)
     geo_scope: str | None = None
+    allow_unbounded_years: bool = False
     criteria: str
     budget: ThemeBudget
 
@@ -282,6 +283,8 @@ async def run_theme_plan(
                     # Offset by already-processed count so query #2+ and subsequent
                     # sources are not starved when query #1 fills max_results_per_query.
                     per_call_cap = len(state.processed_dois) + max_results_per_query
+                    y_min = None if theme.allow_unbounded_years else themes_file.year_min
+                    y_max = None if theme.allow_unbounded_years else themes_file.year_max
                     if source == "openalex":
                         res = await discover_by_topic(
                             client,
@@ -289,6 +292,8 @@ async def run_theme_plan(
                             max_results=per_call_cap,
                             state=state,
                             api_key=api_key,
+                            year_min=y_min,
+                            year_max=y_max,
                         )
                     elif source == "osti":
                         res = await discover_by_osti(
@@ -296,6 +301,8 @@ async def run_theme_plan(
                             query,
                             max_results=per_call_cap,
                             state=state,
+                            year_min=y_min,
+                            year_max=y_max,
                         )
                     else:
                         continue
