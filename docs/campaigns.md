@@ -183,6 +183,83 @@ included without a rights answer you can point at.
 
 **Verify the manifest is ready to ingest.** Open `data/campaigns/rice-straw/screening-report.json`. Confirm that `included` plus `excluded` plus `awaiting_review` equals `screened`. Check that `corpus.jsonl` exists and holds one JSON object per included row.
 
+## Search OSTI and snowball from seeds
+
+Query DOE OSTI.gov technical reports by passing `--source osti` to `campaign discover`:
+
+```bash
+uv run sci-rag campaign discover \
+  --topic "agricultural residue gasification" \
+  --source osti \
+  --name osti-gasification \
+  --mailto you@example.org
+```
+
+OSTI records without a DOI receive a canonical `osti:<id>` key in `state.jsonl`. To expand seed DOIs via OpenAlex forward (`cited-by`) and backward (`references`) citations:
+
+```bash
+uv run sci-rag campaign snowball \
+  --doi-file seed-dois.txt \
+  --direction both \
+  --name seed-snowball \
+  --mailto you@example.org
+```
+
+## Fan out across themes and track page budgets
+
+Draft `domain/themes.yaml` from your seed corpus using the three-lane drafter (`--print-prompt`, `--from-file`, or live model), then run discovery across all themes using a single shared rate-limited client:
+
+```bash
+uv run sci-rag draft themes --folder data/raw --apply
+uv run sci-rag campaign plan --themes-file domain/themes.yaml --mailto you@example.org
+```
+
+Screen a theme campaign using its geography-scoped criteria, then check per-theme and deduplicated global page counts against Phase 1 budgets:
+
+```bash
+uv run sci-rag campaign screen --name feedstock_supply --themes-file domain/themes.yaml
+uv run sci-rag campaign coverage --themes-file domain/themes.yaml
+```
+
+## Queue paywalled works (`needs_access`)
+
+Export included works that lack a downloaded open-access PDF to `needs_access.md` (and optionally `needs_access.bib`):
+
+```bash
+uv run sci-rag campaign needs-access --name feedstock_supply --bib
+```
+
+Place PDFs acquired through institutional access in `data/campaigns/feedstock_supply/restricted/` using the expected filenames listed in `needs_access.md`, then verify and manifest them with `license_class: "restricted"`:
+
+```bash
+uv run sci-rag campaign needs-access --name feedstock_supply --intake
+```
+
+## Register no-DOI grey literature
+
+For agency reports and regulatory filings without DOIs, write a JSONL file (one JSON object per line with `url`, `title`, and optional `authors`, `year`, `publisher`, `license_class`, `license_source`), register entries under deterministic `url:<hash>` keys, and fetch verified PDFs:
+
+```bash
+uv run sci-rag campaign grey-lit \
+  --file grey-lit.jsonl \
+  --name policy_markets_infra \
+  --fetch \
+  --mailto you@example.org
+```
+
+## Merge and deduplicate across themes
+
+Merge per-theme `corpus.jsonl` manifests while deduplicating across themes and against your existing `data/corpus.jsonl` (by DOI, canonical URL, and fuzzy title):
+
+```bash
+uv run sci-rag campaign merge \
+  --themes-file domain/themes.yaml \
+  --against data/corpus.jsonl \
+  --output data/campaigns/merged_corpus.jsonl
+```
+
+The merged manifest preserves `CorpusEntry`'s standard schema (first-theme-wins `source: "campaign:<theme>"`) and runs `manifest lint` automatically before exiting.
+
 ## Next steps
 
 - Ingest the manifest this produced: [Bring your own domain](bring-your-own-domain.md#step-4-build-the-knowledge-base)

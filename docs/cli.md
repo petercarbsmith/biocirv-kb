@@ -35,9 +35,15 @@ migrations, `domain/`, and data paths resolve predictably.
 | `sci-rag graph gc` | Remove graph leftovers: entities with no evidence, relationships with a missing end, and communities whose members are gone. |
 | `sci-rag campaign` | Find papers to add: search by topic or DOI list, check each one's rights, and download the open-access PDFs into a manifest you can ingest. |
 | `sci-rag campaign discover` | Discover a deduplicated DOI list and save resumable state. |
+| `sci-rag campaign snowball` | Expand seed DOIs via OpenAlex forward and backward citations. |
 | `sci-rag campaign build` | Check each candidate's rights, download the open-access PDFs, and write a manifest to ingest. |
 | `sci-rag campaign screen` | Screen discovered abstracts and queue uncertain rows for human review. |
 | `sci-rag campaign review` | Walk pending screening rows and append explicit human decisions. |
+| `sci-rag campaign plan` | Fan out discovery across themes using one shared rate-limited client. |
+| `sci-rag campaign coverage` | Report per-theme and deduplicated global coverage against Phase 1 budgets. |
+| `sci-rag campaign needs-access` | Export paywalled works to needs_access.md or intake restricted/ PDFs. |
+| `sci-rag campaign merge` | Merge and deduplicate campaign manifests across themes and existing corpus. |
+| `sci-rag campaign grey-lit` | Register no-DOI grey-literature entries and optionally fetch verified PDFs. |
 | `sci-rag manifest` | Check a corpus manifest (data/corpus.jsonl) before you ingest it. |
 | `sci-rag manifest lint` | Check a corpus manifest before ingesting it. |
 | `sci-rag draft` | Draft the domain files you would otherwise hand-write. |
@@ -46,6 +52,7 @@ migrations, `domain/`, and data paths resolve predictably.
 | `sci-rag draft manifest` | Read title, authors, year, and source off your documents. |
 | `sci-rag draft ontology` | Redraft or refine the ontology against what your documents actually say. |
 | `sci-rag draft prompts` | Reword a prompt for your field. |
+| `sci-rag draft themes` | Draft thematic search queries, screening criteria, and page budgets. |
 | `sci-rag eval` | Measure quality against your seed questions: retrieval scores, what each retrieval layer contributes, and graded answers. |
 | `sci-rag eval retrieval` | Score retrieval against your seed questions: did the right documents come back? |
 | `sci-rag eval answers` | Answer every seed question and grade each answer for grounding, citations, and correctness. |
@@ -392,8 +399,28 @@ $ sci-rag campaign discover [OPTIONS]
 | `--topic` | text | unset | Search topic for OpenAlex discovery. |
 | `--doi-file` | file | unset | Text file with one DOI or DOI URL per line. |
 | `--name` | text | unset | Campaign directory name (derived from the input when omitted). |
+| `--source` | text | openalex | Topic catalog to query: openalex or osti. |
 | `--mailto` | text | required | Contact email sent to OpenAlex and Crossref. |
 | `--max-results` | integer range | 100 | Maximum total candidates for a topic campaign. |
+| `--campaign-root` | directory | data/campaigns | Parent directory for campaign state. |
+
+## `sci-rag campaign snowball`
+
+Expand seed DOIs via OpenAlex forward and backward citations.
+
+```console
+$ sci-rag campaign snowball [OPTIONS]
+```
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--doi-file` | file | required | Text file with one seed DOI or DOI URL per line. |
+| `--name` | text | unset | Campaign directory name (derived from the DOI file when omitted). |
+| `--direction` | text | both | Citation direction: both, forward, or backward. |
+| `--mailto` | text | required | Contact email sent to OpenAlex. |
+| `--max-results` | integer range | 100 | Maximum new candidates to collect from citation links. |
 | `--campaign-root` | directory | data/campaigns | Parent directory for campaign state. |
 
 ## `sci-rag campaign build`
@@ -431,7 +458,9 @@ $ sci-rag campaign screen [OPTIONS]
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `--name` | text | required | Campaign directory name to screen. |
-| `--criteria-file` | file | required | Plain-text inclusion and exclusion criteria. |
+| `--criteria-file` | file | unset | Plain-text inclusion and exclusion criteria. |
+| `--themes-file` | file | unset | Validated themes.yaml to derive geo-scoped screening criteria. |
+| `--theme` | text | unset | Theme id in --themes-file (defaults to --name). |
 | `--confidence-threshold` | float range | 0.8 | Model confidence below this value requires human review. |
 | `--batch-size` | integer range | 20 | Maximum abstracts in one model request. |
 | `--campaign-root` | directory | data/campaigns | Parent directory containing campaign state. |
@@ -450,6 +479,95 @@ $ sci-rag campaign review [OPTIONS]
 |---|---|---|---|
 | `--name` | text | required | Campaign directory name to review. |
 | `--campaign-root` | directory | data/campaigns | Parent directory containing campaign state. |
+
+## `sci-rag campaign plan`
+
+Fan out discovery across themes using one shared rate-limited client.
+
+```console
+$ sci-rag campaign plan [OPTIONS]
+```
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--themes-file` | file | domain/themes.yaml | Path to the validated themes.yaml configuration. |
+| `--theme` | text | unset | Run only the named theme id (repeatable). Defaults to all themes. |
+| `--mailto` | text | required | Contact email sent to OpenAlex and OSTI. |
+| `--max-results` | integer range | 50 | Maximum candidates per query within each theme. |
+| `--campaign-root` | directory | data/campaigns | Parent directory for per-theme campaign state. |
+
+## `sci-rag campaign coverage`
+
+Report per-theme and deduplicated global coverage against Phase 1 budgets.
+
+```console
+$ sci-rag campaign coverage [OPTIONS]
+```
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--themes-file` | file | domain/themes.yaml | Path to the validated themes.yaml configuration. |
+| `--campaign-root` | directory | data/campaigns | Parent directory for per-theme campaign state. |
+| `--output` | path | data/campaigns/coverage_report.md | Where to write the Markdown coverage report. |
+
+## `sci-rag campaign needs-access`
+
+Export paywalled works to needs_access.md or intake restricted/ PDFs.
+
+```console
+$ sci-rag campaign needs-access [OPTIONS]
+```
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--name` | text | required | Campaign directory name. |
+| `--campaign-root` | directory | data/campaigns | Parent directory containing campaign state. |
+| `--bib` | boolean | false | Also export needs_access.bib alongside needs_access.md. |
+| `--include-unscreened` | boolean | false | Allow exporting discovered works when screening-report.json does not exist. |
+| `--intake` | boolean | false | Verify PDFs placed in restricted/ and emit restricted manifest entries. |
+
+## `sci-rag campaign merge`
+
+Merge and deduplicate campaign manifests across themes and existing corpus.
+
+```console
+$ sci-rag campaign merge [OPTIONS]
+```
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--themes-file` | file | unset | Themes YAML listing campaign subdirectories to merge. |
+| `--campaign-dir` | path | unset | Explicit campaign directory to include (repeatable). |
+| `--against` | path | data/corpus.jsonl | Existing corpus manifest to deduplicate against. |
+| `--output` | path | data/campaigns/merged_corpus.jsonl | Destination deduplicated manifest path. |
+| `--campaign-root` | directory | data/campaigns | Parent directory for theme campaigns when --themes-file is used. |
+| `--title-threshold` | float range | 0.92 | Normalized title similarity threshold for fuzzy deduplication. |
+
+## `sci-rag campaign grey-lit`
+
+Register no-DOI grey-literature entries and optionally fetch verified PDFs.
+
+```console
+$ sci-rag campaign grey-lit [OPTIONS]
+```
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--file` | file | required | JSONL file of no-DOI grey-literature entries. |
+| `--name` | text | required | Campaign directory name. |
+| `--campaign-root` | directory | data/campaigns | Parent directory for campaign state. |
+| `--fetch` | boolean | false | Download and verify direct PDFs for discovered grey-literature URLs. |
+| `--mailto` | text | unset | Contact email used when --fetch downloads PDFs. |
 
 ## `sci-rag manifest`
 
@@ -592,6 +710,26 @@ $ sci-rag draft prompts [OPTIONS] NAME
 | `--output` | path | unset | Where to write the proposal. Defaults to <prompt>.md.proposed. |
 | `--apply` | boolean | false | Write the prompt file directly, with no .proposed file to review. |
 | `--dry-run` | boolean | false | Show the rewrite without writing anything. |
+
+## `sci-rag draft themes`
+
+Draft thematic search queries, screening criteria, and page budgets.
+
+```console
+$ sci-rag draft themes [OPTIONS]
+```
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--folder` | path | unset | Folder of seed documents to sample instead of the ingested corpus. |
+| `--guidance` | text | unset | Optional domain scope, geography, or budget guidance. |
+| `--print-prompt` | boolean | false | Print the rendered prompt and exit without calling a model. |
+| `--from-file` | path | unset | Read the model's JSON/YAML reply from this file, with no model call. |
+| `--output` | path | unset | Where to write the proposal. Defaults to domain/themes.yaml.proposed. |
+| `--apply` | boolean | false | Write domain/themes.yaml directly, with no .proposed file to review. |
+| `--dry-run` | boolean | false | Validate and summarize the drafted themes without writing a file. |
 
 ## `sci-rag eval`
 
