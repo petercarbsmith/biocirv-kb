@@ -2024,6 +2024,197 @@ def campaign_coverage(
     console.print(f"Report written to [bold]{output}[/bold].")
 
 
+@campaign_app.command("needs-access")
+def campaign_needs_access(
+    name: str = typer.Option(..., "--name", help="Campaign directory name."),
+    campaign_root: Path = typer.Option(
+        Path("data/campaigns"),
+        "--campaign-root",
+        file_okay=False,
+        help="Parent directory containing campaign state.",
+    ),
+    bib: bool = typer.Option(
+        False,
+        "--bib",
+        help="Also export needs_access.bib alongside needs_access.md.",
+    ),
+    include_unscreened: bool = typer.Option(
+        False,
+        "--include-unscreened",
+        help="Allow exporting discovered works when screening-report.json does not exist.",
+    ),
+    intake: bool = typer.Option(
+        False,
+        "--intake",
+        help="Verify PDFs placed in restricted/ and emit restricted manifest entries.",
+    ),
+) -> None:
+    """Export paywalled works to needs_access.md or intake restricted/ PDFs."""
+    from sci_rag.campaigns.access_queue import export_needs_access, intake_restricted_pdfs
+
+    campaign_dir = campaign_root / _campaign_slug(name)
+    if intake:
+        intake_report = intake_restricted_pdfs(campaign_dir)
+        console.print(
+            f"[green]{len(intake_report.accepted)} accepted[/green], "
+            f"[red]{len(intake_report.rejected_invalid_pdf)} rejected[/red]."
+        )
+        if intake_report.manifest_path is not None:
+            console.print(f"Manifest: [bold]{intake_report.manifest_path}[/bold]")
+        if intake_report.rejected_invalid_pdf:
+            raise typer.Exit(1)
+        return
+
+    try:
+        queue_report = export_needs_access(
+            campaign_dir,
+            bib_path=(campaign_dir / "needs_access.bib") if bib else None,
+            require_screened=not include_unscreened,
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    console.print(f"Queued {len(queue_report.items)} works in [bold]{queue_report.md_path}[/bold].")
+    if queue_report.bib_path is not None:
+        console.print(f"BibTeX written to [bold]{queue_report.bib_path}[/bold].")
+
+
+@campaign_app.command("merge")
+def campaign_merge(
+    themes_file: Path | None = typer.Option(
+        None,
+        "--themes-file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Themes YAML listing campaign subdirectories to merge.",
+    ),
+    campaign_dir: list[Path] | None = typer.Option(
+        None,
+        "--campaign-dir",
+        help="Explicit campaign directory to include (repeatable).",
+    ),
+    against: Path | None = typer.Option(
+        Path("data/corpus.jsonl"),
+        "--against",
+        help="Existing corpus manifest to deduplicate against.",
+    ),
+    output: Path = typer.Option(
+        Path("data/campaigns/merged_corpus.jsonl"),
+        "--output",
+        help="Destination deduplicated manifest path.",
+    ),
+    campaign_root: Path = typer.Option(
+        Path("data/campaigns"),
+        "--campaign-root",
+        file_okay=False,
+        help="Parent directory for theme campaigns when --themes-file is used.",
+    ),
+    title_threshold: float = typer.Option(
+        0.92,
+        "--title-threshold",
+        min=0.5,
+        max=1.0,
+        help="Normalized title similarity threshold for fuzzy deduplication.",
+    ),
+) -> None:
+    """Merge and deduplicate campaign manifests across themes and existing corpus."""
+    from sci_rag.campaigns.dedup import merge_campaigns
+    from sci_rag.campaigns.themes import load_themes
+
+    dirs: list[Path] = list(campaign_dir or [])
+    if themes_file is not None:
+        try:
+            loaded = load_themes(themes_file)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        dirs.extend(campaign_root / theme.id for theme in loaded.themes)
+    if not dirs:
+        raise typer.BadParameter("Provide --themes-file or at least one --campaign-dir.")
+
+    try:
+        report = merge_campaigns(
+            dirs,
+            output_manifest=output,
+            against_manifest=against,
+            title_threshold=title_threshold,
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    console.print(
+        f"Merged {len(report.sources_merged)} campaign(s): "
+        f"[green]{report.kept} kept[/green], "
+        f"[cyan]{report.skipped_existing_corpus} in existing corpus[/cyan], "
+        f"[yellow]{report.duplicate_dois} dup DOIs, {report.duplicate_urls} dup URLs, "
+        f"{report.duplicate_titles} dup titles[/yellow]."
+    )
+    console.print(f"Manifest written to [bold]{report.output_manifest}[/bold].")
+    if report.lint_report is not None and not report.lint_report.ok:
+        raise typer.Exit(1)
+
+
+@campaign_app.command("grey-lit")
+def campaign_grey_lit(
+    file: Path = typer.Option(
+        ...,
+        "--file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="JSONL file of no-DOI grey-literature entries.",
+    ),
+    name: str = typer.Option(..., "--name", help="Campaign directory name."),
+    campaign_root: Path = typer.Option(
+        Path("data/campaigns"),
+        "--campaign-root",
+        file_okay=False,
+        help="Parent directory for campaign state.",
+    ),
+    fetch: bool = typer.Option(
+        False,
+        "--fetch",
+        help="Download and verify direct PDFs for discovered grey-literature URLs.",
+    ),
+    mailto: str | None = typer.Option(
+        None,
+        "--mailto",
+        envvar="SCI_RAG_CAMPAIGN_MAILTO",
+        help="Contact email used when --fetch downloads PDFs.",
+    ),
+) -> None:
+    """Register no-DOI grey-literature entries and optionally fetch verified PDFs."""
+    from sci_rag.campaigns.grey_lit import discover_grey_lit, fetch_grey_lit_pdfs
+    from sci_rag.campaigns.http import PoliteHttpClient
+    from sci_rag.campaigns.state import CampaignState
+
+    if fetch and not mailto:
+        raise typer.BadParameter("--mailto is required when --fetch is set.")
+
+    campaign_dir = campaign_root / _campaign_slug(name)
+    state = CampaignState(campaign_dir / "state.jsonl")
+    report = discover_grey_lit(file, state=state)
+    console.print(
+        f"[green]{len(report.works)} discovered[/green], "
+        f"[yellow]{report.duplicate_records} duplicate[/yellow], "
+        f"[red]{report.malformed_records} malformed[/red], "
+        f"[cyan]{report.skipped_processed} already processed[/cyan]."
+    )
+    if fetch:
+        assert mailto is not None
+
+        async def run_fetch():  # type: ignore[no-untyped-def]
+            async with PoliteHttpClient(mailto=mailto) as client:
+                return await fetch_grey_lit_pdfs(campaign_dir, client=client)
+
+        outcomes = run_async(run_fetch())
+        downloaded = sum(1 for o in outcomes if o.status in {"downloaded", "resumed"})
+        rejected = sum(1 for o in outcomes if o.status in {"rejected", "failed"})
+        console.print(
+            f"PDFs: [green]{downloaded} verified[/green], [red]{rejected} rejected/failed[/red]."
+        )
+    console.print(f"State: [bold]{state.path}[/bold]")
+
+
 @corpus_app.command("enrich")
 def corpus_enrich(
     mailto: str = typer.Option(
