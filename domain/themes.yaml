@@ -34,17 +34,19 @@ themes:
   description: Pre-biorefinery harvesting, collection, hulling/shelling, pomace dewatering,
     baling, chipping, storage, and hauling economics for California agricultural residues.
   queries:
-  - almond hulling shelling biomass residue collection California
-  - orchard pruning chipping baling transport logistics California
-  - tomato grape pomace dewatering ensiling storage handling
+  - '"almond" AND ("hulling" OR "shelling" OR "whole orchard recycling" OR "pruning") AND ("logistics" OR "collection" OR "chipping" OR "transport" OR "handling")'
+  - '"California" AND ("agricultural residue" OR "orchard" OR "biomass") AND ("harvesting" OR "baling" OR "chipping" OR "hauling" OR "supply chain" OR "logistics")'
+  - '"California" AND ("tomato pomace" OR "grape pomace" OR "rice straw") AND ("dewatering" OR "ensiling" OR "baling" OR "storage" OR "collection")'
   sources:
   - openalex
-  - osti
   - grey_lit
   geo_scope: null
-  criteria: Include studies on harvesting, collection, primary processing (e.g., hulling/shelling),
-    densification, storage stability, and transport logistics of agricultural residues.
-    Exclude downstream chemical conversion without logistics focus.
+  criteria: Include studies on harvesting, collection, primary processing (e.g., almond/walnut
+    hulling/shelling, whole-orchard recycling), densification, storage stability, and
+    transport logistics of agricultural residues. Allow general US almond/walnut hulling
+    or orchard recycling studies since production is concentrated in California's Central
+    Valley. Exclude downstream chemical conversion or soil nutrient studies without
+    a logistics/handling focus.
   budget:
     phase1_docs: 25
     phase1_pages: 550
@@ -143,6 +145,7 @@ themes:
   - osti
   - grey_lit
   geo_scope: null
+  allow_unbounded_years: true
   criteria: Include authoritative government/national-lab analytical manuals, LCA
     model documentation, and foundational engineering guides (allow pre-2015 if foundational).
   budget:
