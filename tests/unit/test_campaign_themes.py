@@ -250,7 +250,7 @@ def test_coverage_report_reads_path_counts_pdf_pages_and_deduplicates(tmp_path: 
     assert report.rows[0].downloaded_pdfs == 2
     assert report.rows[0].unreadable_pdfs == 1
     assert report.rows[0].measured_pages == 3
-    assert report.rows[0].estimated_pages == 13  # 3 measured + (3 - 2) * 10
+    assert report.rows[0].estimated_pages == 23  # 3 measured + (3 - 1 readable) * 10
     assert report.unique_discovered == 3
     assert report.unique_included == 3
     assert report.unique_measured_pages == 3
@@ -424,3 +424,59 @@ def test_cli_campaign_plan_exits_nonzero_on_error_and_coverage_renders(
         ],
     )
     assert res_plan.exit_code == 1
+
+
+def test_cli_campaign_screen_with_themes_file_uses_snake_case_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    themes_path = tmp_path / "themes.yaml"
+    save_themes(_sample_themes(), themes_path)
+    campaign_root = tmp_path / "campaigns"
+    state = CampaignState(campaign_root / "theme_alpha" / "state.jsonl")
+    state.append(
+        doi="10.1000/a1",
+        status="discovered",
+        payload={
+            "doi": "10.1000/a1",
+            "title": "Alpha Study",
+            "abstract": "Empirical study in Region A.",
+            "authors": [],
+            "source": "openalex",
+        },
+    )
+
+    monkeypatch.setattr(
+        "sci_rag.llm.get_llm",
+        lambda *_a, **_kw: MockLLM(
+            [
+                json.dumps(
+                    {
+                        "decisions": [
+                            {
+                                "index": 1,
+                                "decision": "include",
+                                "confidence": 0.95,
+                                "reason": "Matches Region A.",
+                            }
+                        ]
+                    }
+                )
+            ]
+        ),
+    )
+
+    res = runner.invoke(
+        app,
+        [
+            "campaign",
+            "screen",
+            "--name",
+            "theme_alpha",
+            "--themes-file",
+            str(themes_path),
+            "--campaign-root",
+            str(campaign_root),
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert (campaign_root / "theme_alpha" / "screening-report.json").exists()

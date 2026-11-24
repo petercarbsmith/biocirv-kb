@@ -417,7 +417,8 @@ def build_coverage_report(
                 seen_pdfs[key] = max(seen_pdfs.get(key, 0), pages)
 
         est_basis = included if screening_path.exists() else len(discovered_keys)
-        est_pages = measured_pages + max(0, est_basis - downloaded_pdfs) * estimated_pages_per_doc
+        readable_pdfs = downloaded_pdfs - unreadable_pdfs
+        est_pages = measured_pages + max(0, est_basis - readable_pdfs) * estimated_pages_per_doc
 
         rows.append(
             ThemeCoverageRow(

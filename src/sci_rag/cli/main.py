@@ -212,7 +212,7 @@ def _csv(value: str | None) -> tuple[str, ...]:
 
 
 def _campaign_slug(value: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")
+    slug = re.sub(r"[^a-z0-9_]+", "-", value.casefold()).strip("-")
     if not slug:
         raise typer.BadParameter("campaign name must contain a letter or number")
     return slug[:80].rstrip("-")
