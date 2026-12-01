@@ -6,6 +6,8 @@ geo_scope: Broader Central Valley with a focus on the San Joaquin Valley (especi
   North San Joaquin Valley)
 year_min: 2015
 year_max: 2026
+exclude_doi_prefixes:
+- 10.3390/
 themes:
 - id: feedstock_supply
   name: Feedstock Supply & Availability
