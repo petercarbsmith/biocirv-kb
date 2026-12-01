@@ -1,63 +1,203 @@
-# Model-drafted ontology, awaiting your review.
+# BioCirV Knowledge Base domain ontology, HyDE query classes, and retrieval tuning.
 #
-# The retrieval: and compression: blocks below were carried over from your
-# current domain.yaml untouched. They are tuned numbers an ablation earned,
-# not domain semantics, so nothing here proposes changes to them.
-#
-# The guiding comments from the shipped domain.yaml are not reproduced here.
-# Review this file, then move it over domain.yaml, or re-run with --apply.
+# The retrieval: and compression: blocks below are preserved untouched.
 
 name: biocirv-kb
-description: A short description of your domain.
+description: >-
+  Circular bioeconomy and agricultural biomass valorization in California's Central
+  Valley and San Joaquin Valley, covering feedstock supply and logistics, biomass
+  characterization protocols, biochemical and thermochemical conversion, techno-economic
+  and life-cycle modeling (TEA/LCA), air quality, and regional policy and markets.
 entity_types:
-- name: Agriculture
-  description: The practice of farming, including cultivation of the soil for growing crops
-    and rearing animals (crop production, livestock).
-- name: Economic Contribution
-  description: The financial impact of agriculture on the local economy (economic output,
-    employment).
-- name: Biomass
-  description: Organic material used as a fuel or in industrial production (woody biomass,
-    grass biomass).
-- name: Protocol
-  description: A detailed plan of a scientific experiment or procedure (proximate analysis,
-    X-ray fluorescence testing).
+- name: Feedstock
+  description: >-
+    Raw agricultural residues, crops, livestock wastes, or organic biomass streams
+    collected for handling or conversion (almond shells, walnut prunings, tomato pomace,
+    rice straw, dairy manure).
+- name: Product
+  description: >-
+    Deliberate or co-incidental outputs of a conversion or handling process, including
+    biofuels, bioproducts, gases, co-products, and degradation byproducts (biochar,
+    renewable natural gas, bioethanol, xylooligosaccharides, digestate, syngas,
+    furfural, HMF).
 - name: Process
-  description: A series of actions or steps taken in order to achieve a particular end (fermentation,
-    hydrolysis).
+  description: >-
+    Operational steps that transform, handle, or move material at lab, pilot, or field
+    scale, distinct from analytical testing protocols (whole orchard recycling, dilute
+    acid pretreatment, enzymatic hydrolysis, fermentation, anaerobic digestion,
+    gasification, torrefaction, agricultural burning).
+- name: Component
+  description: >-
+    Physical substances, structural biopolymers, chemical fractions, inorganic minerals,
+    enzymes, or reagents present within a feedstock or input stream, not itself sold or
+    emitted as a process output (use Product for outputs) and not a named measurement
+    indicator (use Metric for indicators like ash content) (lignin, cellulose,
+    hemicellulose, extractives, alkali ash, silica, cellulase, sulfuric acid).
+- name: Protocol
+  description: >-
+    Documented, repeatable methods of laboratory analysis, measurement, or assay
+    testing, not themselves material-conversion steps (use Process for conversion)
+    (proximate analysis, X-ray fluorescence testing, NREL/TP-510-42618, ASTM E1755-01,
+    high-throughput fermentation screening protocol).
+- name: Model
+  description: >-
+    Computational life-cycle, techno-economic, emissions, air-quality, or regional
+    economic modeling frameworks (45ZCF-GREET, PyGREET, R&D GREET, IMPLAN, CA-REMARQUE,
+    GHGIS).
 - name: Equipment
-  description: Tools or machinery used in scientific experiments (microbalance, XRF analyzer).
+  description: >-
+    Laboratory instruments, reactors, or field handling machinery used in biomass
+    testing, logistics, or conversion (handheld XRF analyzer, Vanta Workstation, HPLC,
+    fluidized-bed gasifier, chipper, baler).
+- name: Metric
+  description: >-
+    Named quantitative indicators or measured properties (not the physical substance
+    itself; use Component for the material) covering analytical, environmental,
+    techno-economic, or regional economic outcomes (carbon intensity, greenhouse gas
+    emissions, PM2.5, minimum selling price, ash content, total solids, methane yield,
+    C:N ratio, direct economic output).
+- name: Policy
+  description: >-
+    Regulations, air or water rules, climate mandates, tax credits, and public incentive
+    programs (CARB LCFS, SB 1383, SJVAPCD Rule 4103, SGMA, CDFA Healthy Soils Program,
+    AMMP, 45Z tax credit).
+- name: Organization
+  description: >-
+    Regulatory agencies, national laboratories, universities, consortia, and industry
+    bodies (CARB, CEC, CDFA, SJVAPCD, NREL, Argonne National Laboratory, UC ANR, BioCirV).
+- name: Location
+  description: >-
+    Geographic regions, counties, air basins, or siting areas (San Joaquin Valley,
+    North San Joaquin Valley, Central Valley, Merced County, Stanislaus County,
+    San Joaquin County).
 relation_types:
-- name: CONTRIBUTES_TO
-  description: An entity contributes to an economic outcome or process.
-- name: SUPPORTED_BY
-  description: A process or outcome is supported by a specific entity or factor.
+- name: INPUT_TO
+  description: >-
+    A feedstock or component enters and is processed by a specific process; the
+    feedstock or component is always the source (e.g., almond shells INPUT_TO pyrolysis).
+- name: PRODUCES
+  description: >-
+    A process yields a product, co-product, byproduct, energy stream, or emission
+    outcome (e.g., gasification PRODUCES biochar).
+- name: CONTAINS
+  description: A feedstock, product, or stream contains a specific chemical or mineral component.
+- name: PRECEDES
+  description: One handling, pretreatment, or conversion process runs before another.
 - name: USES
-  description: A process or protocol uses specific equipment or materials.
-- name: CONDUCTED_BY
-  description: A protocol or study is conducted by a specific organization or individual.
+  description: A process, protocol, or study uses specific equipment, components, or models.
+- name: MEASURES
+  description: A protocol or model quantifies or evaluates a specific component or metric.
+- name: AFFECTS
+  description: >-
+    A process, component, or policy causally or empirically increases, reduces,
+    inhibits, or alters a metric, process, or feedstock supply, excluding formal legal
+    mandates (use REGULATES for formal rules).
+- name: REGULATES
+  description: >-
+    A policy or organization formally or legally requires, prohibits, mandates, limits,
+    or incentivizes a process, feedstock, product, or metric (distinct from empirical
+    causal effects in AFFECTS).
+- name: LOCATED_IN
+  description: A feedstock supply, policy, organization, facility, or economic metric is situated in a specific location.
+- name: ADMINISTERED_BY
+  description: A policy, program, protocol, or study is administered, issued, or conducted by an organization.
 query_classes:
-- name: economic_impact
+- name: feedstock_supply_logistics
+  keywords:
+  - availability
+  - feedstock
+  - residue
+  - tonnage
+  - acreage
+  - harvesting
+  - hulling
+  - baling
+  - chipping
+  - dewatering
+  - storage
+  - hauling
+  - hauling cost
+  - logistics
+  - whole orchard recycling
+  hyde_instruction: >-
+    Write a passage detailing the regional availability, seasonal supply, harvesting,
+    baling, chipping, dewatering, storage, collection, or hauling logistics and costs
+    of California agricultural residues.
+- name: biomass_characterization
+  keywords:
+  - proximate
+  - ultimate
+  - composition
+  - ash
+  - alkali
+  - silica
+  - xrf
+  - lignin
+  - cellulose
+  - protocol
+  - nrel
+  hyde_instruction: >-
+    Write a passage describing biomass compositional or proximate analysis, structural
+    carbohydrates, ash or alkali content, and laboratory analytical protocols.
+- name: conversion_bioprocessing
+  keywords:
+  - pretreatment
+  - hydrolysis
+  - fermentation
+  - anaerobic digestion
+  - pyrolysis
+  - gasification
+  - torrefaction
+  - biochar
+  - yield
+  hyde_instruction: >-
+    Write a passage describing biochemical or thermochemical conversion of agricultural
+    biomass, process parameters, and product yields.
+- name: tea_lca_emissions
+  keywords:
+  - techno-economic
+  - tea
+  - lca
+  - greet
+  - carbon intensity
+  - greenhouse gas
+  - emissions
+  - air quality
+  - pm2.5
+  - minimum selling price
+  - levelized cost
+  hyde_instruction: >-
+    Write a passage analyzing techno-economic feasibility, minimum selling price,
+    life-cycle greenhouse gas emissions, carbon intensity, or air-quality impacts of a
+    biomass pathway.
+- name: policy_markets
+  keywords:
+  - lcfs
+  - sb 1383
+  - rule 4103
+  - sgma
+  - burning
+  - policy
+  - incentive
+  - market
+  - byproduct
+  - siting
+  hyde_instruction: >-
+    Write a passage explaining California biomass regulations, air-quality rules, water
+    constraints, incentive programs, or regional byproduct markets.
+- name: regional_economics
   keywords:
   - economic
   - contribution
-  - impact
-  hyde_instruction: Write a passage detailing the economic impact of agriculture on a specific
-    region.
-- name: biomass_analysis
-  keywords:
-  - biomass
-  - analysis
-  - protocol
-  hyde_instruction: Write a passage describing the analysis process of biomass using specific
-    protocols.
-- name: agricultural_production
-  keywords:
-  - crop
+  - output
+  - employment
+  - implan
+  - crop report
   - livestock
-  - production
-  hyde_instruction: Write a passage about the production levels of crops or livestock in a
-    specific area.
+  - county
+  hyde_instruction: >-
+    Write a passage detailing the agricultural production value, employment, and direct
+    or indirect economic contribution of farming in a Central Valley county.
 retrieval:
   weights:
     vector: 1.5
