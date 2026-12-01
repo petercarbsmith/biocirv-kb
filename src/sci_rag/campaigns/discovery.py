@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import html
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -99,6 +99,26 @@ def normalize_work_key(value: str) -> str | None:
     return None
 
 
+def normalize_doi_prefix(value: str) -> str:
+    """Normalize a DOI registrant prefix (for example ``10.3390/``) for prefix checks."""
+    cleaned = _DOI_PREFIX_RE.sub("", value.strip()).strip().lower()
+    if cleaned and not cleaned.endswith("/"):
+        cleaned = f"{cleaned}/"
+    return cleaned
+
+
+def matches_excluded_prefix(work_key: str, prefixes: Sequence[str] | None) -> bool:
+    """Return True when ``work_key`` starts with any excluded DOI prefix."""
+    if not prefixes:
+        return False
+    lowered = work_key.strip().lower()
+    return any(
+        norm and lowered.startswith(norm)
+        for prefix in prefixes
+        if (norm := normalize_doi_prefix(prefix))
+    )
+
+
 async def discover_by_topic(
     client: JsonClient,
     topic: str,
@@ -109,6 +129,7 @@ async def discover_by_topic(
     api_key: str | None = None,
     year_min: int | None = None,
     year_max: int | None = None,
+    exclude_doi_prefixes: Sequence[str] | None = None,
 ) -> DiscoveryReport:
     """Page OpenAlex by cursor and return normalized, unique DOI records."""
     topic = " ".join(topic.split())
@@ -155,6 +176,8 @@ async def discover_by_topic(
             candidate = _candidate_from_openalex(raw)
             if candidate is None:
                 report.malformed_records += 1
+                continue
+            if matches_excluded_prefix(candidate.doi, exclude_doi_prefixes):
                 continue
             if candidate.doi in seen:
                 report.duplicate_records += 1
@@ -222,6 +245,7 @@ async def discover_by_osti(
     state: CampaignStateSink | None = None,
     year_min: int | None = None,
     year_max: int | None = None,
+    exclude_doi_prefixes: Sequence[str] | None = None,
 ) -> DiscoveryReport:
     """Page DOE OSTI.gov records and return normalized, unique candidate works."""
     topic = " ".join(topic.split())
@@ -258,6 +282,8 @@ async def discover_by_osti(
             if candidate is None:
                 report.malformed_records += 1
                 continue
+            if matches_excluded_prefix(candidate.doi, exclude_doi_prefixes):
+                continue
             if candidate.doi in seen:
                 report.duplicate_records += 1
                 continue
@@ -284,6 +310,7 @@ async def snowball_from_dois(
     per_page: int = 100,
     state: CampaignStateSink | None = None,
     api_key: str | None = None,
+    exclude_doi_prefixes: Sequence[str] | None = None,
 ) -> DiscoveryReport:
     """Expand seed DOIs via OpenAlex forward (cited-by) and/or backward (references) links."""
     if direction not in {"both", "forward", "backward"}:
@@ -361,6 +388,7 @@ async def snowball_from_dois(
                     report=report,
                     state=state,
                     api_key=api_key,
+                    exclude_doi_prefixes=exclude_doi_prefixes,
                 )
 
         if direction in {"forward", "both"} and len(report.works) < max_results:
@@ -374,6 +402,7 @@ async def snowball_from_dois(
                 report=report,
                 state=state,
                 api_key=api_key,
+                exclude_doi_prefixes=exclude_doi_prefixes,
             )
 
     return report
@@ -390,6 +419,7 @@ async def _collect_openalex_filter(
     report: DiscoveryReport,
     state: CampaignStateSink | None,
     api_key: str | None,
+    exclude_doi_prefixes: Sequence[str] | None = None,
 ) -> None:
     cursor: str | None = "*"
     used_cursors: set[str] = set()
@@ -414,6 +444,8 @@ async def _collect_openalex_filter(
             candidate = _candidate_from_openalex(raw)
             if candidate is None:
                 report.malformed_records += 1
+                continue
+            if matches_excluded_prefix(candidate.doi, exclude_doi_prefixes):
                 continue
             if candidate.doi in seen:
                 report.duplicate_records += 1

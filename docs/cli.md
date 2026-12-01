@@ -531,6 +531,8 @@ $ sci-rag campaign needs-access [OPTIONS]
 | `--bib` | boolean | false | Also export needs_access.bib alongside needs_access.md. |
 | `--include-unscreened` | boolean | false | Allow exporting discovered works when screening-report.json does not exist. |
 | `--intake` | boolean | false | Verify PDFs placed in restricted/ and emit restricted manifest entries. |
+| `--themes-file` | file | unset | Optional themes.yaml to load exclude_doi_prefixes from. |
+| `--exclude-doi-prefix` | text | unset | Exclude works whose DOI starts with this prefix (repeatable). |
 
 ## `sci-rag campaign merge`
 

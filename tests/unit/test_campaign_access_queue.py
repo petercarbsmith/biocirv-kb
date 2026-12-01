@@ -67,6 +67,13 @@ def test_export_needs_access_filters_included_skips_downloaded_and_writes_bib(
 
     report = export_needs_access(cdir, bib_path=cdir / "needs_access.bib")
     assert [item.work.doi for item in report.items] == ["10.1000/paywalled"]
+
+    filtered = export_needs_access(
+        cdir,
+        md_path=cdir / "filtered.md",
+        exclude_doi_prefixes=["10.1000"],
+    )
+    assert filtered.items == []
     md_text = (cdir / "needs_access.md").read_text(encoding="utf-8")
     assert "Paywalled Study" in md_text
     assert "https://doi.org/10.1000/paywalled" in md_text

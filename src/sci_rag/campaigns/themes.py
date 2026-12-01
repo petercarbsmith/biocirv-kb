@@ -22,6 +22,7 @@ from sci_rag.campaigns.discovery import (
     JsonClient,
     discover_by_osti,
     discover_by_topic,
+    normalize_doi_prefix,
     normalize_work_key,
 )
 from sci_rag.campaigns.state import CampaignState
@@ -84,7 +85,13 @@ class ThemesFile(BaseModel):
     geo_scope: str
     year_min: int = Field(default=2015, ge=1900, le=2100)
     year_max: int = Field(default=2026, ge=1900, le=2100)
+    exclude_doi_prefixes: list[str] = Field(default_factory=list)
     themes: list[ThemeConfig] = Field(min_length=1)
+
+    @field_validator("exclude_doi_prefixes")
+    @classmethod
+    def _normalize_prefixes(cls, value: list[str]) -> list[str]:
+        return [norm for item in value if (norm := normalize_doi_prefix(item))]
 
     @field_validator("domain_name", "geo_scope")
     @classmethod
@@ -294,6 +301,7 @@ async def run_theme_plan(
                             api_key=api_key,
                             year_min=y_min,
                             year_max=y_max,
+                            exclude_doi_prefixes=themes_file.exclude_doi_prefixes,
                         )
                     elif source == "osti":
                         res = await discover_by_osti(
@@ -303,6 +311,7 @@ async def run_theme_plan(
                             state=state,
                             year_min=y_min,
                             year_max=y_max,
+                            exclude_doi_prefixes=themes_file.exclude_doi_prefixes,
                         )
                     else:
                         continue

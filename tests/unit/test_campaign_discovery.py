@@ -332,3 +332,22 @@ async def test_snowball_batches_over_50_refs_handles_404_and_validates_direction
 
     with pytest.raises(ValueError, match="direction"):
         await snowball_from_dois(client, doi_file, direction="sideways")
+
+
+@pytest.mark.asyncio
+async def test_discover_by_topic_skips_excluded_doi_prefixes() -> None:
+    page = {
+        "results": [
+            {"doi": "https://doi.org/10.3390/sample1", "title": "Excluded Publisher"},
+            {"doi": "https://doi.org/10.1016/sample2", "title": "Kept Publisher"},
+        ],
+        "meta": {"next_cursor": None},
+    }
+    client = StubClient([page])
+    report = await discover_by_topic(
+        client,
+        "biomass",
+        max_results=10,
+        exclude_doi_prefixes=["10.3390"],
+    )
+    assert [w.doi for w in report.works] == ["10.1016/sample2"]

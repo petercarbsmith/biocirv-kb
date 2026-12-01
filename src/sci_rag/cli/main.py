@@ -2048,6 +2048,19 @@ def campaign_needs_access(
         "--intake",
         help="Verify PDFs placed in restricted/ and emit restricted manifest entries.",
     ),
+    themes_file: Path | None = typer.Option(
+        None,
+        "--themes-file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Optional themes.yaml to load exclude_doi_prefixes from.",
+    ),
+    exclude_doi_prefix: list[str] | None = typer.Option(
+        None,
+        "--exclude-doi-prefix",
+        help="Exclude works whose DOI starts with this prefix (repeatable).",
+    ),
 ) -> None:
     """Export paywalled works to needs_access.md or intake restricted/ PDFs."""
     from sci_rag.campaigns.access_queue import export_needs_access, intake_restricted_pdfs
@@ -2070,11 +2083,21 @@ def campaign_needs_access(
             raise typer.Exit(1)
         return
 
+    excluded_prefixes: list[str] = list(exclude_doi_prefix or [])
+    if themes_file is not None:
+        from sci_rag.campaigns.themes import load_themes
+
+        try:
+            excluded_prefixes.extend(load_themes(themes_file).exclude_doi_prefixes)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
     try:
         queue_report = export_needs_access(
             campaign_dir,
             bib_path=(campaign_dir / "needs_access.bib") if bib else None,
             require_screened=not include_unscreened,
+            exclude_doi_prefixes=excluded_prefixes,
         )
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc

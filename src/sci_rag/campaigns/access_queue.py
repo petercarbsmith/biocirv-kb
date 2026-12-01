@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from sci_rag.campaigns.build import load_discovered_candidates
-from sci_rag.campaigns.discovery import CandidateWork, normalize_doi, normalize_work_key
+from sci_rag.campaigns.discovery import (
+    CandidateWork,
+    matches_excluded_prefix,
+    normalize_doi,
+    normalize_work_key,
+)
 from sci_rag.campaigns.download import _valid_existing_pdf, pdf_filename
 from sci_rag.campaigns.manifest import ManifestItem, write_campaign_manifest
 from sci_rag.campaigns.resolve import OaResolution
@@ -199,6 +205,7 @@ def export_needs_access(
     bib_path: Path | None = None,
     require_screened: bool = True,
     max_pdf_bytes: int = 25 * 1024 * 1024,
+    exclude_doi_prefixes: Sequence[str] | None = None,
 ) -> AccessQueueReport:
     """Export included works lacking a valid downloaded PDF to ``needs_access.md``."""
     state = CampaignState(campaign_dir / "state.jsonl")
@@ -211,6 +218,8 @@ def export_needs_access(
     items: list[AccessQueueItem] = []
     for work in works:
         if included is not None and work.doi not in included:
+            continue
+        if matches_excluded_prefix(work.doi, exclude_doi_prefixes):
             continue
         dl = downloaded.get(work.doi)
         raw_path = dl.get("path") if dl else None
