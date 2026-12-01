@@ -25,9 +25,13 @@ Respond with JSON only, in exactly this shape ("passages" lists the passage numb
 
 {
   "entities": [
-    {"name": "rice straw", "type": "Feedstock", "description": "one short sentence", "passages": [1, 2], "aliases": ["paddy straw"]}
+    {"name": "rice straw", "type": "Feedstock", "description": "one short sentence", "passages": [1, 2], "aliases": ["paddy straw"]},
+    {"name": "anaerobic digestion", "type": "Process", "description": "one short sentence", "passages": [1], "aliases": []},
+    {"name": "SJVAPCD Rule 4103", "type": "Policy", "description": "one short sentence", "passages": [2], "aliases": ["Rule 4103"]},
+    {"name": "agricultural burning", "type": "Process", "description": "one short sentence", "passages": [2], "aliases": []}
   ],
   "relationships": [
-    {"source": "rice straw", "target": "anaerobic digestion", "type": "CONVERTED_BY", "evidence": "quoted phrase", "passage": 1, "confidence": 1.0}
+    {"source": "rice straw", "target": "anaerobic digestion", "type": "INPUT_TO", "evidence": "quoted phrase", "passage": 1, "confidence": 1.0},
+    {"source": "SJVAPCD Rule 4103", "target": "agricultural burning", "type": "REGULATES", "evidence": "quoted phrase", "passage": 2, "confidence": 1.0}
   ]
 }
