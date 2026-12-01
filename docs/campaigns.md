@@ -235,6 +235,16 @@ Place PDFs acquired through institutional access in `data/campaigns/feedstock_su
 uv run sci-rag campaign needs-access --name feedstock_supply --intake
 ```
 
+Alternatively, drop arbitrarily named publisher PDFs into a single inbox folder (for example, `data/campaigns/inbox/`) and let `--inbox` auto-match them across themes by embedded DOI or title, rename each copy cleanly as `<year>_<first_author_surname>_<short_title_slug>_<hash6>.pdf`, place it in each matching campaign's `restricted/` folder, and rebuild the affected manifests with `license_class: "restricted"`:
+
+```bash
+uv run sci-rag campaign needs-access \
+  --inbox data/campaigns/inbox \
+  --themes-file domain/themes.yaml
+```
+
+Pass `--move-matched` to archive matched files into `inbox/_processed/` after intake. Pass `--exclude-doi-prefix` (or configure `exclude_doi_prefixes` in `domain/themes.yaml`) to omit specific publisher DOI prefixes from discovery and access queues.
+
 ## Register no-DOI grey literature
 
 For agency reports and regulatory filings without DOIs, write a JSONL file (one JSON object per line with `url`, `title`, and optional `authors`, `year`, `publisher`, `license_class`, `license_source`), register entries under deterministic `url:<hash>` keys, and fetch verified PDFs:

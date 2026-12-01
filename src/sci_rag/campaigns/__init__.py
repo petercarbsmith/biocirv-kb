@@ -3,8 +3,11 @@
 from sci_rag.campaigns.access_queue import (
     AccessQueueItem,
     AccessQueueReport,
+    InboxIntakeReport,
+    InboxMatch,
     RestrictedIntakeReport,
     export_needs_access,
+    intake_inbox_pdfs,
     intake_restricted_pdfs,
 )
 from sci_rag.campaigns.build import (
@@ -29,7 +32,12 @@ from sci_rag.campaigns.discovery import (
     normalize_work_key,
     snowball_from_dois,
 )
-from sci_rag.campaigns.download import DownloadOutcome, download_pdf, pdf_filename
+from sci_rag.campaigns.download import (
+    DownloadOutcome,
+    download_pdf,
+    pdf_filename,
+    readable_pdf_filename,
+)
 from sci_rag.campaigns.grey_lit import (
     GreyLitEntry,
     discover_grey_lit,
@@ -71,6 +79,8 @@ __all__ = [
     "DiscoveryReport",
     "DownloadOutcome",
     "GreyLitEntry",
+    "InboxIntakeReport",
+    "InboxMatch",
     "ManifestItem",
     "MergeReport",
     "OaResolution",
@@ -93,6 +103,7 @@ __all__ = [
     "download_pdf",
     "export_needs_access",
     "fetch_grey_lit_pdfs",
+    "intake_inbox_pdfs",
     "intake_restricted_pdfs",
     "license_class_for",
     "load_discovered_candidates",
@@ -102,6 +113,7 @@ __all__ = [
     "normalize_title_for_dedup",
     "normalize_work_key",
     "pdf_filename",
+    "readable_pdf_filename",
     "resolve_unpaywall",
     "run_theme_plan",
     "save_themes",

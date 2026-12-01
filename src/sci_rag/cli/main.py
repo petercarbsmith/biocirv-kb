@@ -2026,7 +2026,11 @@ def campaign_coverage(
 
 @campaign_app.command("needs-access")
 def campaign_needs_access(
-    name: str = typer.Option(..., "--name", help="Campaign directory name."),
+    name: str | None = typer.Option(
+        None,
+        "--name",
+        help="Campaign directory name (required unless --inbox is used with --themes-file).",
+    ),
     campaign_root: Path = typer.Option(
         Path("data/campaigns"),
         "--campaign-root",
@@ -2048,13 +2052,29 @@ def campaign_needs_access(
         "--intake",
         help="Verify PDFs placed in restricted/ and emit restricted manifest entries.",
     ),
+    inbox: Path | None = typer.Option(
+        None,
+        "--inbox",
+        exists=True,
+        file_okay=False,
+        readable=True,
+        help=(
+            "Directory of arbitrarily named PDFs to auto-match by DOI or title, rename cleanly, "
+            "and intake into matching campaign restricted/ folders."
+        ),
+    ),
+    move_matched: bool = typer.Option(
+        False,
+        "--move-matched",
+        help="Move matched PDFs from --inbox into inbox/_processed/ after intake.",
+    ),
     themes_file: Path | None = typer.Option(
         None,
         "--themes-file",
         exists=True,
         dir_okay=False,
         readable=True,
-        help="Optional themes.yaml to load exclude_doi_prefixes from.",
+        help="Optional themes.yaml for cross-theme --inbox intake or exclude_doi_prefixes.",
     ),
     exclude_doi_prefix: list[str] | None = typer.Option(
         None,
@@ -2062,8 +2082,77 @@ def campaign_needs_access(
         help="Exclude works whose DOI starts with this prefix (repeatable).",
     ),
 ) -> None:
-    """Export paywalled works to needs_access.md or intake restricted/ PDFs."""
-    from sci_rag.campaigns.access_queue import export_needs_access, intake_restricted_pdfs
+    """Export paywalled works to needs_access.md or intake restricted PDFs."""
+    from sci_rag.campaigns.access_queue import (
+        export_needs_access,
+        intake_inbox_pdfs,
+        intake_restricted_pdfs,
+    )
+
+    if inbox is not None:
+        target_dirs: list[Path] = []
+        if name is not None:
+            target_dirs.append(campaign_root / _campaign_slug(name))
+        if themes_file is not None:
+            from sci_rag.campaigns.themes import load_themes
+
+            try:
+                loaded_themes = load_themes(themes_file)
+            except ValueError as exc:
+                raise typer.BadParameter(str(exc)) from exc
+            target_dirs.extend(campaign_root / theme.id for theme in loaded_themes.themes)
+        if not target_dirs:
+            raise typer.BadParameter("Provide --name or --themes-file with --inbox.")
+
+        try:
+            inbox_report = intake_inbox_pdfs(
+                inbox,
+                target_dirs,
+                move_matched=move_matched,
+            )
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
+        table = Table(title=f"Inbox intake: {inbox}")
+        table.add_column("Source File")
+        table.add_column("Work Key")
+        table.add_column("Renamed File")
+        table.add_column("Campaigns")
+        table.add_column("Match")
+        for match in inbox_report.matched:
+            parts: list[str] = []
+            if match.campaigns:
+                parts.append(", ".join(match.campaigns))
+            if match.already_present_campaigns:
+                parts.append(f"already: {', '.join(match.already_present_campaigns)}")
+            table.add_row(
+                match.source_file,
+                match.work_key,
+                match.target_filename,
+                "; ".join(parts) or "none",
+                match.match_method,
+            )
+        if inbox_report.matched:
+            console.print(table)
+        console.print(
+            f"[green]{len(inbox_report.matched)} matched[/green], "
+            f"[yellow]{len(inbox_report.unmatched_files)} unmatched[/yellow], "
+            f"[red]{len(inbox_report.rejected_invalid_pdf)} rejected[/red], "
+            f"{len(inbox_report.manifests_updated)} manifest(s) updated."
+        )
+        if inbox_report.unmatched_files:
+            console.print(
+                "[yellow]Unmatched PDFs:[/yellow] " + ", ".join(inbox_report.unmatched_files)
+            )
+        if inbox_report.rejected_invalid_pdf:
+            console.print(
+                "[red]Invalid PDFs:[/red] " + ", ".join(inbox_report.rejected_invalid_pdf)
+            )
+            raise typer.Exit(1)
+        return
+
+    if name is None:
+        raise typer.BadParameter("Provide --name unless using --inbox with --themes-file.")
 
     campaign_dir = campaign_root / _campaign_slug(name)
     if intake:

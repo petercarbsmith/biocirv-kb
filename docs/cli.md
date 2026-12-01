@@ -41,7 +41,7 @@ migrations, `domain/`, and data paths resolve predictably.
 | `sci-rag campaign review` | Walk pending screening rows and append explicit human decisions. |
 | `sci-rag campaign plan` | Fan out discovery across themes using one shared rate-limited client. |
 | `sci-rag campaign coverage` | Report per-theme and deduplicated global coverage against Phase 1 budgets. |
-| `sci-rag campaign needs-access` | Export paywalled works to needs_access.md or intake restricted/ PDFs. |
+| `sci-rag campaign needs-access` | Export paywalled works to needs_access.md or intake restricted PDFs. |
 | `sci-rag campaign merge` | Merge and deduplicate campaign manifests across themes and existing corpus. |
 | `sci-rag campaign grey-lit` | Register no-DOI grey-literature entries and optionally fetch verified PDFs. |
 | `sci-rag manifest` | Check a corpus manifest (data/corpus.jsonl) before you ingest it. |
@@ -516,7 +516,7 @@ $ sci-rag campaign coverage [OPTIONS]
 
 ## `sci-rag campaign needs-access`
 
-Export paywalled works to needs_access.md or intake restricted/ PDFs.
+Export paywalled works to needs_access.md or intake restricted PDFs.
 
 ```console
 $ sci-rag campaign needs-access [OPTIONS]
@@ -526,12 +526,14 @@ $ sci-rag campaign needs-access [OPTIONS]
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `--name` | text | required | Campaign directory name. |
+| `--name` | text | unset | Campaign directory name (required unless --inbox is used with --themes-file). |
 | `--campaign-root` | directory | data/campaigns | Parent directory containing campaign state. |
 | `--bib` | boolean | false | Also export needs_access.bib alongside needs_access.md. |
 | `--include-unscreened` | boolean | false | Allow exporting discovered works when screening-report.json does not exist. |
 | `--intake` | boolean | false | Verify PDFs placed in restricted/ and emit restricted manifest entries. |
-| `--themes-file` | file | unset | Optional themes.yaml to load exclude_doi_prefixes from. |
+| `--inbox` | directory | unset | Directory of arbitrarily named PDFs to auto-match by DOI or title, rename cleanly, and intake into matching campaign restricted/ folders. |
+| `--move-matched` | boolean | false | Move matched PDFs from --inbox into inbox/_processed/ after intake. |
+| `--themes-file` | file | unset | Optional themes.yaml for cross-theme --inbox intake or exclude_doi_prefixes. |
 | `--exclude-doi-prefix` | text | unset | Exclude works whose DOI starts with this prefix (repeatable). |
 
 ## `sci-rag campaign merge`
