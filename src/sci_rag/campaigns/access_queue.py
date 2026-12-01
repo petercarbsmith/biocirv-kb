@@ -412,6 +412,7 @@ class _PdfSignals:
     meta_dois: tuple[str, ...]
     page1_text: str
     page1_dois: tuple[str, ...]
+    pages23_text: str
     pages23_dois: tuple[str, ...]
 
 
@@ -461,12 +462,14 @@ def _extract_pdf_signals(pdf_path: Path) -> _PdfSignals:
         else:
             pages23_chunks.append(extracted)
 
+    pages23_text = "\n".join(pages23_chunks)
     return _PdfSignals(
         meta_title=meta_title,
         meta_dois=_extract_dois_from_text("\n".join(meta_values)),
         page1_text=page1_text,
         page1_dois=_extract_dois_from_text(page1_text),
-        pages23_dois=_extract_dois_from_text("\n".join(pages23_chunks)),
+        pages23_text=pages23_text,
+        pages23_dois=_extract_dois_from_text(pages23_text),
     )
 
 
@@ -498,6 +501,10 @@ def _match_pdf_to_catalog(
         return filename_index[pdf_name], "filename"
 
     header_text = f"{signals.meta_title}\n{signals.page1_text[:2500]}"
+    has_sparse_cover = len(signals.page1_text.strip()) < 100
+    frontmatter_text = (
+        f"{header_text}\n{signals.pages23_text[:4000]}" if has_sparse_cover else header_text
+    )
 
     meta_hits = [doi for doi in signals.meta_dois if doi in catalog]
     page1_hits = [doi for doi in signals.page1_dois if doi in catalog]
@@ -511,7 +518,7 @@ def _match_pdf_to_catalog(
             key=lambda d: (
                 1 if d in meta_hits else 0,
                 1 if d in page1_hits else 0,
-                _title_token_overlap(catalog[d].title, header_text),
+                _title_token_overlap(catalog[d].title, frontmatter_text),
             ),
         )
         return best_doi, ("doi_metadata" if best_doi in meta_hits else "doi_page1")
@@ -519,7 +526,7 @@ def _match_pdf_to_catalog(
     pages23_hits = [doi for doi in signals.pages23_dois if doi in catalog]
     if pages23_hits:
         scored_p23 = [
-            (_title_token_overlap(catalog[d].title, header_text), d) for d in pages23_hits
+            (_title_token_overlap(catalog[d].title, frontmatter_text), d) for d in pages23_hits
         ]
         scored_p23.sort(reverse=True)
         if scored_p23[0][0] >= 0.40:
@@ -527,6 +534,7 @@ def _match_pdf_to_catalog(
 
     scored_titles: list[tuple[float, str, str]] = []
     p1_head = signals.page1_text[:2000]
+    p23_head = signals.pages23_text[:4000] if has_sparse_cover else ""
     for work_key, work in catalog.items():
         if not work.title:
             continue
@@ -545,6 +553,13 @@ def _match_pdf_to_catalog(
             if (overlap >= 0.90 or (overlap >= 0.85 and year_present)) and overlap > best_score:
                 best_score = overlap
                 method = "title_page1"
+
+        if len(sig_tokens) >= 4 and p23_head:
+            overlap = _title_token_overlap(work.title, p23_head)
+            year_present = work.year is not None and str(work.year) in p23_head
+            if (overlap >= 0.90 or (overlap >= 0.85 and year_present)) and overlap > best_score:
+                best_score = overlap
+                method = "title_frontmatter"
 
         if best_score > 0.0:
             scored_titles.append((best_score, work_key, method))

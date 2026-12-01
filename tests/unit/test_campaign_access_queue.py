@@ -500,3 +500,50 @@ def test_cli_campaign_needs_access_inbox_with_themes_file(tmp_path: Path) -> Non
     restricted_pdfs = list((cdir / "restricted").glob("*.pdf"))
     assert len(restricted_pdfs) == 1
     assert restricted_pdfs[0].name.startswith("2024_franklin_cli_inbox_test_study_")
+
+
+def test_intake_inbox_matches_scanned_cover_report_on_frontmatter_without_false_positive(
+    tmp_path: Path,
+) -> None:
+    cdir = tmp_path / "theme_methods"
+    state = CampaignState(cdir / "state.jsonl")
+    state.append(
+        doi="10.2172/99999",
+        status="discovered",
+        payload={
+            "doi": "10.2172/99999",
+            "title": "Model 1.5 - Transportation Fuel-Cycle Framework Methodology and Results",
+            "authors": ["Wang, Michael"],
+            "year": 1999,
+        },
+    )
+    inbox = tmp_path / "inbox"
+    # Blank scanned cover page 1, disclaimer page 2, actual title page on page 3.
+    _write_pdf(
+        inbox / "34035.pdf",
+        metadata={"/Title": "TECH_RPT_V1"},
+        page_texts=[
+            "",
+            "National Laboratory disclaimer notice and contract information.",
+            "Model 1.5 Transportation Fuel-Cycle Framework Methodology and Results August 1999",
+        ],
+    )
+    # Normal paper with full page 1 text that merely cites the report on page 3 must not match.
+    _write_pdf(
+        inbox / "citing_paper.pdf",
+        page_texts=[
+            (
+                "Unrelated Catalytic Kinetics Study. Abstract: This paper investigates "
+                "heterogeneous catalyst deactivation rates across temperature regimes in detail."
+            ),
+            "Methods section describing reactor setup.",
+            "See Model 1.5 Transportation Fuel-Cycle Framework Methodology and Results (1999).",
+        ],
+    )
+
+    report = intake_inbox_pdfs(inbox, [cdir])
+    assert len(report.matched) == 1
+    assert report.matched[0].source_file == "34035.pdf"
+    assert report.matched[0].work_key == "10.2172/99999"
+    assert report.matched[0].match_method == "title_frontmatter"
+    assert report.unmatched_files == ["citing_paper.pdf"]
