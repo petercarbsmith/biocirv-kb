@@ -286,7 +286,7 @@ def hero_header_html(status_data: dict[str, Any] | None) -> str:
     return (
         '<div class="biocirv-hero">'
         '<div class="biocirv-hero-top">'
-        '<span class="biocirv-eyebrow">BioCirV &middot; BEAM Circular</span>'
+        '<span class="biocirv-eyebrow">BioCirV &middot; BioCircular Valley</span>'
         '<a class="biocirv-portal-link" href="https://biocirv.beamcircular.org" '
         'target="_blank" rel="noopener noreferrer">Data Portal &#8599;</a>'
         "</div>"
