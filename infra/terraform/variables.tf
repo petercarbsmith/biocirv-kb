@@ -21,9 +21,15 @@ variable "image" {
 }
 
 variable "model_location" {
-  description = "Vertex AI location for model calls (SCI_RAG_GCP_LOCATION). Separate from var.region, which places infrastructure. The default Gemini model is served from global, not from a region."
+  description = "Vertex AI location for generation model calls (SCI_RAG_GCP_LOCATION). Separate from var.region, which places infrastructure. The default Gemini model is served from global, not from a region."
   type        = string
   default     = "global"
+}
+
+variable "embedding_location" {
+  description = "Vertex AI location for embedding calls (SCI_RAG_GCP_EMBEDDING_LOCATION). Separate from var.region, which places infrastructure. Regional embedding models such as gemini-embedding-001 are not served from global or from every Cloud Run region."
+  type        = string
+  default     = "us-central1"
 }
 
 variable "db_tier" {

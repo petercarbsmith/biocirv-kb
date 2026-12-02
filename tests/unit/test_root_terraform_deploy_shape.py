@@ -426,6 +426,32 @@ def test_model_calls_do_not_inherit_the_infrastructure_region() -> None:
         "default to the location that serves the kit's default model"
     )
 
+    embed_matches = list(
+        re.finditer(
+            r'name\s*=\s*"SCI_RAG_GCP_EMBEDDING_LOCATION"\s*\n\s*value\s*=\s*([^\s]+)',
+            text,
+        )
+    )
+    assert len(embed_matches) == 2, (
+        "both the Cloud Run service and ops job must configure SCI_RAG_GCP_EMBEDDING_LOCATION"
+    )
+    for match in embed_matches:
+        assert match.group(1) != "var.region", (
+            "embedding calls must not inherit var.region; not every Cloud Run region "
+            "serves Vertex embedding models"
+        )
+        assert match.group(1) == "var.embedding_location"
+
+    embed_default = re.search(
+        r'variable "embedding_location".*?default\s*=\s*"([^"]+)"',
+        VARIABLES.read_text(encoding="utf-8"),
+        re.S,
+    )
+    assert embed_default, "the module must expose an embedding_location input"
+    assert embed_default.group(1) == "us-central1", (
+        "default to a regional location that serves gemini-embedding-001"
+    )
+
 
 def test_a_full_destroy_does_not_issue_a_racing_drop_database() -> None:
     """The DROP was the only thing standing between a destroy and success.

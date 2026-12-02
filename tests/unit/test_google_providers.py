@@ -154,6 +154,42 @@ def test_make_genai_client_respects_explicit_and_regional_embedding_location(mon
     ]
 
 
+def test_make_genai_client_normalizes_location_strings_and_logs_fallback(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    calls: list[dict[str, object]] = []
+    logged: list[tuple[str, dict[str, object]]] = []
+
+    def fake_client(**kwargs):  # type: ignore[no-untyped-def]
+        calls.append(kwargs)
+        return SimpleNamespace(**kwargs)
+
+    monkeypatch.setattr(embed_google.genai, "Client", fake_client)
+    monkeypatch.setattr(
+        embed_google.log,
+        "info",
+        lambda event, **kw: logged.append((event, kw)),
+    )
+
+    noisy = Settings(
+        google_api_key=None,
+        gcp_project="proj",
+        gcp_location="  GLOBAL  ",
+        gcp_embedding_location="   ",
+    )
+    make_genai_client(noisy, purpose="generation")
+    make_genai_client(noisy, purpose="embeddings")
+
+    assert calls == [
+        {"vertexai": True, "project": "proj", "location": "GLOBAL"},
+        {"vertexai": True, "project": "proj", "location": "us-central1"},
+    ]
+    assert logged == [
+        (
+            "vertex_embedding_location_fallback",
+            {"configured_location": "GLOBAL", "embedding_location": "us-central1"},
+        )
+    ]
+
+
 class StubGenerateClient:
     """Scripted generate_content: can reject the thinking knob or rate-limit."""
 

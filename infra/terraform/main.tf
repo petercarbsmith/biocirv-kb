@@ -253,7 +253,7 @@ resource "google_cloud_run_v2_service" "api" {
       }
       env {
         name  = "SCI_RAG_GCP_EMBEDDING_LOCATION"
-        value = var.region
+        value = var.embedding_location
       }
 
       volume_mounts {
@@ -344,7 +344,7 @@ resource "google_cloud_run_v2_job" "ops" {
         }
         env {
           name  = "SCI_RAG_GCP_EMBEDDING_LOCATION"
-          value = var.region
+          value = var.embedding_location
         }
 
         volume_mounts {

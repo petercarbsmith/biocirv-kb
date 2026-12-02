@@ -143,11 +143,21 @@ class Settings(BaseSettings):
         models such as ``gemini-3.6-flash``) and ``gcp_embedding_location`` is
         unset, fall back to ``us-central1`` so embeddings do not 404.
         """
-        if self.gcp_embedding_location:
-            return self.gcp_embedding_location
-        if self.gcp_location == "global":
+        explicit = (self.gcp_embedding_location or "").strip()
+        if explicit:
+            return explicit
+        location = self.gcp_location.strip()
+        if location.lower() == "global":
             return "us-central1"
-        return self.gcp_location
+        return location
+
+    @property
+    def uses_embedding_location_fallback(self) -> bool:
+        """Whether Vertex embeddings auto-fall back from ``global`` to ``us-central1``."""
+        return (
+            not (self.gcp_embedding_location or "").strip()
+            and self.gcp_location.strip().lower() == "global"
+        )
 
     @property
     def resolved_extraction_model(self) -> str:

@@ -295,6 +295,21 @@ def _google_credential_check(settings: Settings) -> Check:
     """
     mode = settings.credentials_mode()
     if mode != "none":
+        if mode == "vertex" and settings.embedding_provider == "google":
+            embed_loc = settings.resolved_embedding_gcp_location
+            gen_loc = settings.gcp_location.strip()
+            if settings.uses_embedding_location_fallback:
+                return Check(
+                    "credentials",
+                    "ok",
+                    f"mode=vertex (generation={gen_loc}, embeddings={embed_loc} via fallback from global)",
+                    "Set SCI_RAG_GCP_EMBEDDING_LOCATION explicitly to pin a regional endpoint.",
+                )
+            return Check(
+                "credentials",
+                "ok",
+                f"mode=vertex (generation={gen_loc}, embeddings={embed_loc})",
+            )
         return Check("credentials", "ok", f"mode={mode}")
     if settings.embedding_provider == "google":
         return Check(
@@ -813,12 +828,21 @@ async def _live_probe(settings) -> list[Check]:  # type: ignore[no-untyped-def]
             )
         )
     except Exception as exc:
+        msg = str(exc)
+        if settings.credentials_mode() == "vertex":
+            fix = (
+                "Check credentials, SCI_RAG_EMBEDDING_MODEL, and "
+                "SCI_RAG_GCP_EMBEDDING_LOCATION (Vertex serves gemini-embedding-001 "
+                "from regional endpoints such as us-central1, not global)."
+            )
+        else:
+            fix = "Check credentials and SCI_RAG_EMBEDDING_MODEL."
         checks.append(
             Check(
                 "embedding probe",
                 "fail",
-                f"{type(exc).__name__}: {str(exc)[:120]}",
-                "Check credentials and SCI_RAG_EMBEDDING_MODEL.",
+                f"{type(exc).__name__}: {msg[:120]}",
+                fix,
             )
         )
     from sci_rag.scaffold.preflight import probe_model_credentials
