@@ -1,309 +1,473 @@
-"""BioCirV Knowledge Base — Streamlit chat interface.
+"""BioCirV Knowledge Base - Modernized Streamlit Demo Interface.
 
-A single-file Streamlit app that lets beta testers have a ChatGPT-style
-conversation with the BioCirV knowledge base. No installation or API key
-required for testers — secrets are injected server-side.
+Features:
+- Streaming grounded answers (POST /v1/answer with SSE) + Auto / Quick / Deep modes
+- Live retrieval provenance traces and license-badged numbered citations
+- Copyright-safe Corpus Browser (GET /v1/documents + server-gated detail previews)
+- Embedded interactive HTML5 canvas Knowledge Graph Explorer (zero external CDNs)
+- DEMO_SAFE_MODE kill switch (env/secret) to disable streaming & KG tab instantaneously
 
-Deploy to Streamlit Community Cloud by pointing it at app/streamlit_app.py.
-Set BIOCIRV_API_URL and BIOCIRV_API_KEY in the Streamlit Cloud secrets dashboard.
-
-For local development, create app/.env (gitignored) with:
-    BIOCIRV_API_URL=https://sci-rag-xy45yfiqaq-uc.a.run.app
-    BIOCIRV_API_KEY=<your-key>
+Deploy to Streamlit Community Cloud pointing at ``app/streamlit_app.py``.
+Set ``BIOCIRV_API_URL`` and ``BIOCIRV_API_KEY`` in Streamlit Cloud secrets
+(or in a gitignored ``app/.env`` file for local development).
 """
 
 from __future__ import annotations
 
 import os
+import sys
+from pathlib import Path
+from typing import Any
 
-import httpx
 import streamlit as st
+import streamlit.components.v1 as components
 
-# ---------------------------------------------------------------------------
-# Configuration — secrets with .env fallback for local development
-# ---------------------------------------------------------------------------
+# Ensure sibling modules under app/ resolve regardless of CWD (e.g. Streamlit Cloud).
+_APP_DIR = str(Path(__file__).resolve().parent)
+if _APP_DIR not in sys.path:
+    sys.path.insert(0, _APP_DIR)
 
-try:
-    API_URL: str = st.secrets["BIOCIRV_API_URL"]
-    API_KEY: str = st.secrets["BIOCIRV_API_KEY"]
-except (KeyError, FileNotFoundError):
-    try:
-        from dotenv import load_dotenv
-
-        load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), ".env"))
-    except ImportError:
-        pass
-    API_URL = os.environ.get("BIOCIRV_API_URL", "")
-    API_KEY = os.environ.get("BIOCIRV_API_KEY", "")
-
-if not API_URL or not API_KEY:
-    st.error("This app is not configured correctly. Please contact the BioCirV team to get access.")
-    st.stop()
-
-# ---------------------------------------------------------------------------
-# Profile mapping (plain English → API profile name)
-# ---------------------------------------------------------------------------
-
-PROFILE_LABELS = ["Quick", "Deep"]
-PROFILE_MAP = {"Quick": "interactive", "Deep": "deep"}
-
-# ---------------------------------------------------------------------------
-# API call
-# ---------------------------------------------------------------------------
-
-
-def call_answer_api(
-    query: str,
-    profile: str,
-    top_k: int = 8,
-    year_min: int | None = None,
-    year_max: int | None = None,
-) -> dict:
-    """POST /v1/answer and return the parsed JSON response dict.
-
-    Raises httpx.HTTPStatusError for non-2xx responses and
-    httpx.TimeoutException when the request exceeds the timeout.
-    """
-    payload: dict = {
-        "query": query,
-        "profile": profile,
-        "top_k": top_k,
-        "stream": False,
-        "year_min": year_min,
-        "year_max": year_max,
-    }
-    # Remove None values so the API uses its defaults
-    payload = {k: v for k, v in payload.items() if v is not None}
-
-    response = httpx.post(
-        f"{API_URL}/v1/answer",
-        json=payload,
-        headers={"X-API-Key": API_KEY},
-        timeout=90.0,  # deep profile can be slow; give it room
-    )
-    response.raise_for_status()
-    return response.json()
-
-
-# ---------------------------------------------------------------------------
-# Plain-language error translation
-# ---------------------------------------------------------------------------
-
-_ERROR_MESSAGES = {
-    401: "This app is not authorized to reach the knowledge base. Please contact the BioCirV team.",
-    403: "This app is not authorized to reach the knowledge base. Please contact the BioCirV team.",
-    422: "Your question couldn't be processed. Try rephrasing it.",
-}
-
-_DEGRADED_WARNING = (
-    "Some sources may be missing from this answer. Results are still valid but may be incomplete."
+from api_client import (  # noqa: E402
+    ALL_DEMO_LICENSE_CLASSES,
+    DEGRADED_WARNING,
+    INTERRUPTED_WARNING,
+    OPEN_LICENSE_CLASSES,
+    StreamResult,
+    build_answer_payload,
+    call_answer_sync,
+    fetch_all_documents,
+    fetch_status,
+    render_citation_line,
+    stream_answer_deltas,
+    translate_error,
 )
-
-_TIMEOUT_MESSAGE = (
-    "This question took too long to answer. Try 'Quick' mode or a more specific question."
-)
-
-_SERVER_ERROR_MESSAGE = (
-    "The knowledge base is temporarily unavailable. Please try again in a moment."
-)
-
-
-def translate_error(exc: Exception) -> str:
-    """Return a tester-friendly error string for any exception from call_answer_api."""
-    if isinstance(exc, httpx.TimeoutException):
-        return _TIMEOUT_MESSAGE
-    if isinstance(exc, httpx.HTTPStatusError):
-        code = exc.response.status_code
-        if code in _ERROR_MESSAGES:
-            return _ERROR_MESSAGES[code]
-        if 500 <= code < 600:
-            return _SERVER_ERROR_MESSAGE
-        return _SERVER_ERROR_MESSAGE
-    return _SERVER_ERROR_MESSAGE
-
+from corpus_browser import render_corpus_browser  # noqa: E402
+from kg_explorer import load_kg_snapshot, render_kg_explorer_html  # noqa: E402
 
 # ---------------------------------------------------------------------------
-# Citation rendering
-# ---------------------------------------------------------------------------
-
-
-def render_citation_line(idx: int, citation: dict) -> str:
-    """Format a single citation as a numbered plain-text line."""
-    title = citation.get("title") or "Untitled"
-    # Prefer a formatted citation string if the API provides one
-    formatted = citation.get("citation") or citation.get("formatted_citation") or ""
-    license_label = citation.get("license_class") or citation.get("license") or ""
-
-    parts = [f"**[{idx}]** {title}"]
-    if formatted:
-        parts.append(f"  \n{formatted}")
-    if license_label and license_label not in ("unknown", ""):
-        parts.append(f"  \n*{license_label}*")
-    return "\n".join(parts)
-
-
-# ---------------------------------------------------------------------------
-# Session state initialisation
-# ---------------------------------------------------------------------------
-
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-
-# ---------------------------------------------------------------------------
-# Page config
+# Page config (must be the first Streamlit call)
 # ---------------------------------------------------------------------------
 
 st.set_page_config(
     page_title="BioCirV Knowledge Base",
     page_icon="🌿",
-    layout="centered",
+    layout="wide",
+    initial_sidebar_state="expanded",
 )
+
+# ---------------------------------------------------------------------------
+# Configuration - st.secrets with app/.env fallback
+# ---------------------------------------------------------------------------
+
+
+def _read_config(name: str, default: str = "") -> str:
+    try:
+        val = st.secrets[name]
+        if val is not None:
+            return str(val).strip()
+    except (KeyError, FileNotFoundError):
+        pass
+    return os.environ.get(name, default).strip()
+
+
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(dotenv_path=Path(__file__).with_name(".env"))
+except ImportError:
+    pass
+
+API_URL: str = _read_config("BIOCIRV_API_URL")
+API_KEY: str = _read_config("BIOCIRV_API_KEY")
+DEMO_SAFE_MODE: bool = _read_config("DEMO_SAFE_MODE", "0").lower() in {"1", "true", "yes", "on"}
+
+if not API_URL or not API_KEY:
+    st.error("This app is not configured correctly. Please contact the BioCirV team for access.")
+    st.stop()
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+PROFILE_LABELS = ["Auto", "Quick", "Deep"]
+PROFILE_MAP = {"Auto": "auto", "Quick": "interactive", "Deep": "deep"}
+
+STARTER_QUESTIONS: list[tuple[str, str]] = [
+    (
+        "Orchard Removals & Rule 4103",
+        "How does whole orchard recycling compare to gasification or pyrolysis for almond "
+        "orchard removals in the San Joaquin Valley under SJVAPCD Rule 4103?",
+    ),
+    (
+        "Almond Shell Composition",
+        "What are the structural carbohydrate, lignin, and ash fractions of almond shells "
+        "and how do they affect biochemical vs. thermochemical conversion?",
+    ),
+    (
+        "CARB LCFS & GREET Modeling",
+        "How do CARB LCFS and 45ZCF-GREET model greenhouse gas emissions and carbon intensity "
+        "for California dairy manure biogas versus woody biomass pathways?",
+    ),
+    (
+        "North San Joaquin Valley Supply",
+        "What are the primary agricultural residue feedstocks and estimated tonnages available "
+        "in the North San Joaquin Valley (Merced, Stanislaus, and San Joaquin counties)?",
+    ),
+]
+
+# ---------------------------------------------------------------------------
+# Cached API & snapshot loaders
+# ---------------------------------------------------------------------------
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_status(api_url: str, api_key: str) -> dict[str, Any]:
+    return fetch_status(api_url, api_key)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_documents(api_url: str, api_key: str) -> list[dict[str, Any]]:
+    return fetch_all_documents(api_url, api_key)
+
+
+@st.cache_data(show_spinner=False)
+def _cached_kg_html() -> str:
+    return render_kg_explorer_html(load_kg_snapshot())
+
+
+# ---------------------------------------------------------------------------
+# Rendering helpers
+# ---------------------------------------------------------------------------
+
+
+def _render_trace_expander(
+    traces: list[dict[str, Any]],
+    *,
+    profile: str | None = None,
+    model: str | None = None,
+) -> None:
+    if not traces:
+        return
+    total_ms = sum(float(t.get("duration_ms") or 0.0) for t in traces)
+    meta = " · ".join(
+        p for p in [profile, f"{total_ms / 1000:.1f}s" if total_ms else None, model] if p
+    )
+    label = f"Retrieval Trace ({meta})" if meta else "Retrieval Trace"
+    with st.expander(label, expanded=False):
+        cols = st.columns(min(len(traces), 5))
+        for i, stage in enumerate(traces):
+            col = cols[i % len(cols)]
+            name = stage.get("stage") or "stage"
+            status = stage.get("status") or "ok"
+            hits = stage.get("item_count", stage.get("count", 0))
+            dur = float(stage.get("duration_ms") or 0.0)
+            icon = "✅" if status == "ok" else ("⏭️" if status in {"skipped", "disabled"} else "⚠️")
+            with col:
+                st.markdown(f"**{icon} {name}**")
+                st.caption(f"{status} · {hits} hits · {dur:.0f} ms")
+
+
+def _render_assistant_extras(message: dict[str, Any]) -> None:
+    if message.get("interrupted"):
+        st.warning(INTERRUPTED_WARNING)
+    if message.get("degraded"):
+        st.warning(DEGRADED_WARNING)
+
+    citations: list[dict[str, Any]] = message.get("citations") or []
+    if citations:
+        with st.expander(f"Sources ({len(citations)})", expanded=False):
+            for i, citation in enumerate(citations, start=1):
+                st.markdown(render_citation_line(i, citation))
+                if i < len(citations):
+                    st.divider()
+
+    traces: list[dict[str, Any]] = message.get("traces") or []
+    if traces:
+        _render_trace_expander(
+            traces,
+            profile=message.get("profile"),
+            model=message.get("model"),
+        )
+
+
+def _execute_query(
+    *,
+    prompt: str,
+    api_profile: str,
+    year_min: int | None,
+    year_max: int | None,
+    license_classes: list[str],
+) -> None:
+    st.session_state.messages.append(
+        {
+            "role": "user",
+            "content": prompt,
+            "citations": [],
+            "degraded": [],
+            "traces": [],
+            "interrupted": False,
+        }
+    )
+    with st.chat_message("user"):
+        st.markdown(prompt)
+
+    with st.chat_message("assistant"):
+        payload = build_answer_payload(
+            query=prompt,
+            profile=api_profile,
+            stream=not DEMO_SAFE_MODE,
+            year_min=year_min,
+            year_max=year_max,
+            license_classes=license_classes,
+        )
+
+        if DEMO_SAFE_MODE:
+            with st.spinner("Searching the knowledge base..."):
+                try:
+                    data = call_answer_sync(api_url=API_URL, api_key=API_KEY, payload=payload)
+                    msg: dict[str, Any] = {
+                        "role": "assistant",
+                        "content": data.get("answer") or "",
+                        "citations": data.get("citations") or [],
+                        "degraded": data.get("degraded_stages") or [],
+                        "traces": data.get("traces") or [],
+                        "profile": api_profile,
+                        "model": data.get("model"),
+                        "interrupted": False,
+                    }
+                    st.markdown(msg["content"])
+                    _render_assistant_extras(msg)
+                    st.session_state.messages.append(msg)
+                except Exception as exc:
+                    err = translate_error(exc)
+                    st.error(err)
+                    st.session_state.messages.append(
+                        {"role": "assistant", "content": f"*{err}*", "interrupted": True}
+                    )
+            return
+
+        # Streaming SSE path with graceful fallback if transport fails before any token
+        result = StreamResult(profile=api_profile)
+        status_box = st.status("Searching the knowledge base...", expanded=False)
+
+        def _update_status(label: str) -> None:
+            status_box.update(label=label, state="running")
+
+        stream_gen = stream_answer_deltas(
+            api_url=API_URL,
+            api_key=API_KEY,
+            payload=payload,
+            result=result,
+            on_status=_update_status,
+        )
+        st.write_stream(stream_gen)
+
+        if result.interrupted and not result.full_text:
+            # No partial text was rendered yet; try synchronous fallback once cleanly.
+            status_box.update(label="Retrying request...", state="running")
+            try:
+                data = call_answer_sync(api_url=API_URL, api_key=API_KEY, payload=payload)
+                status_box.update(label="Answer ready", state="complete")
+                msg = {
+                    "role": "assistant",
+                    "content": data.get("answer") or "",
+                    "citations": data.get("citations") or [],
+                    "degraded": data.get("degraded_stages") or [],
+                    "traces": data.get("traces") or [],
+                    "profile": api_profile,
+                    "model": data.get("model"),
+                    "interrupted": False,
+                }
+                st.markdown(msg["content"])
+                _render_assistant_extras(msg)
+                st.session_state.messages.append(msg)
+                return
+            except Exception as exc:
+                err = translate_error(exc)
+                status_box.update(label="Request failed", state="error")
+                st.error(err)
+                st.session_state.messages.append(
+                    {"role": "assistant", "content": f"*{err}*", "interrupted": True}
+                )
+                return
+
+        if result.interrupted:
+            status_box.update(label="Generation interrupted", state="error")
+        else:
+            status_box.update(label="Answer grounded and cited", state="complete")
+
+        msg = {
+            "role": "assistant",
+            "content": result.full_text,
+            "citations": result.citations,
+            "degraded": result.degraded_stages,
+            "traces": result.traces,
+            "profile": result.profile or api_profile,
+            "model": result.model,
+            "interrupted": result.interrupted,
+        }
+        _render_assistant_extras(msg)
+        st.session_state.messages.append(msg)
+
+
+# ---------------------------------------------------------------------------
+# Session state init
+# ---------------------------------------------------------------------------
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+if "pending_prompt" not in st.session_state:
+    st.session_state.pending_prompt = None
 
 # ---------------------------------------------------------------------------
 # Sidebar
 # ---------------------------------------------------------------------------
 
 with st.sidebar:
-    st.title("Options")
+    st.header("BioCirV KB Controls")
+
+    if DEMO_SAFE_MODE:
+        st.info("Running in Demo Safe Mode (synchronous answers, KG tab hidden).")
+
+    # Live corpus stats card
+    try:
+        status_data = _cached_status(API_URL, API_KEY)
+        c1, c2 = st.columns(2)
+        c1.metric("Documents", f"{status_data.get('documents', 0):,}")
+        c2.metric("Chunks", f"{status_data.get('chunks', 0):,}")
+        c3, c4 = st.columns(2)
+        c3.metric("KG Entities", f"{status_data.get('entities', 0):,}")
+        c4.metric("Communities", f"{status_data.get('communities', 0):,}")
+    except Exception:
+        st.caption("Live corpus metrics unavailable.")
+
+    st.divider()
 
     profile_label: str = st.radio(
-        "Answer profile",
+        "Answer mode",
         options=PROFILE_LABELS,
-        index=1,  # default: Deep
-        help="Quick returns faster answers; Deep searches more sources.",
+        index=0,
+        horizontal=True,
+        help=(
+            "**Auto** routes simple questions fast and complex synthesis deep; "
+            "**Quick** uses vector + keyword; **Deep** runs all 5 layers including the graph."
+        ),
     )
+
+    include_restricted: bool = st.checkbox(
+        "Include institutional (`restricted`) sources",
+        value=False,
+        help=(
+            "Default queries public agency reports and open-access papers only. "
+            "Check this box for internal LBNL / UC Berkeley sessions."
+        ),
+    )
+    if include_restricted:
+        st.caption("Institutional sources enabled - not for external redistribution.")
+        active_licenses = list(ALL_DEMO_LICENSE_CLASSES)
+    else:
+        st.caption("Scope: Public & Open Access sources only.")
+        active_licenses = list(OPEN_LICENSE_CLASSES)
+
+    with st.expander("Publication year filter", expanded=False):
+        year_min_input = st.number_input(
+            "Earliest year", min_value=1990, max_value=2030, value=None, step=1, placeholder="Any"
+        )
+        year_max_input = st.number_input(
+            "Latest year", min_value=1990, max_value=2030, value=None, step=1, placeholder="Any"
+        )
 
     if st.button("Clear conversation", use_container_width=True):
         st.session_state.messages = []
         st.rerun()
 
-    with st.expander("Advanced filters", expanded=False):
-        year_min_input: int | None = st.number_input(
-            "Earliest publication year",
-            min_value=1900,
-            max_value=2100,
-            value=None,
-            step=1,
-            placeholder="Any",
-        )
-        year_max_input: int | None = st.number_input(
-            "Latest publication year",
-            min_value=1900,
-            max_value=2100,
-            value=None,
-            step=1,
-            placeholder="Any",
-        )
-
-    with st.expander("About this tool", expanded=False):
+    with st.expander("About BioCirV KB", expanded=False):
         st.markdown(
             """
-**BioCirV Knowledge Base** is a searchable collection of scientific literature
-on agriculture, circular bioeconomy, and biomass valorization. It covers topics
-such as crop residue management, bioenergy feedstocks, composting, anaerobic
-digestion, and related policy and life-cycle analysis.
+**BioCirV Knowledge Base** indexes peer-reviewed literature, national-lab protocols,
+and California agency reports on circular bioeconomy and agricultural residue
+valorization in the Central Valley / San Joaquin Valley.
 
-This beta interface lets you ask questions in plain English and receive answers
-grounded in the indexed documents, with numbered citations so you can trace
-every claim back to its source.
-
-Questions or feedback? Email the BioCirV team.
+Every answer is grounded in retrieved passages and a domain knowledge graph, with
+numbered citations and explicit rights scoping.
             """
         )
 
 # ---------------------------------------------------------------------------
-# Page header
+# Header & Tabs
 # ---------------------------------------------------------------------------
 
-st.title("🌿 BioCirV Knowledge Base — Beta")
-st.caption("Agriculture · Circular Bioeconomy · Biomass Valorization")
+st.title("🌿 BioCirV Knowledge Base")
+st.caption("San Joaquin Valley Circular Bioeconomy · Agricultural Residues · LCA & Policy")
 
-# ---------------------------------------------------------------------------
-# Render existing chat history
-# ---------------------------------------------------------------------------
+tab_names = ["💬 Ask", "📚 Corpus Browser"]
+if not DEMO_SAFE_MODE:
+    tab_names.append("🕸️ Knowledge Graph")
 
-for message in st.session_state.messages:
-    role: str = message["role"]
-    content: str = message["content"]
-    citations: list = message.get("citations") or []
-    degraded: list = message.get("degraded") or []
+tabs = st.tabs(tab_names)
 
-    with st.chat_message(role):
-        st.markdown(content)
+# --- Tab 1: Chat ---
+with tabs[0]:
+    if not st.session_state.messages:
+        st.markdown("**Try a starter question:**")
+        s_cols = st.columns(2)
+        for idx, (short_label, full_q) in enumerate(STARTER_QUESTIONS):
+            with s_cols[idx % 2]:
+                if st.button(f"✨ {short_label}", key=f"starter_{idx}", use_container_width=True):
+                    st.session_state.pending_prompt = full_q
+                    st.rerun()
 
-        if role == "assistant":
-            if degraded:
-                st.warning(_DEGRADED_WARNING)
+    for message in st.session_state.messages:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+            if message["role"] == "assistant":
+                _render_assistant_extras(message)
 
-            if citations:
-                with st.expander(f"Sources ({len(citations)})"):
-                    for i, citation in enumerate(citations, start=1):
-                        st.markdown(render_citation_line(i, citation))
-                        if i < len(citations):
-                            st.divider()
+    typed_prompt: str | None = st.chat_input("Ask a question about the BioCirV corpus...")
+    queued_prompt: str | None = st.session_state.pop("pending_prompt", None)
+    active_prompt = typed_prompt or queued_prompt
 
-# ---------------------------------------------------------------------------
-# Chat input and response handling
-# ---------------------------------------------------------------------------
+    if active_prompt:
+        _execute_query(
+            prompt=active_prompt,
+            api_profile=PROFILE_MAP[profile_label],
+            year_min=int(year_min_input) if year_min_input is not None else None,
+            year_max=int(year_max_input) if year_max_input is not None else None,
+            license_classes=active_licenses,
+        )
 
-prompt: str | None = st.chat_input("Ask a question about the corpus…")
+# --- Tab 2: Corpus Browser ---
+with tabs[1]:
+    try:
+        docs_catalog = _cached_documents(API_URL, API_KEY)
+    except Exception as exc:
+        st.error(translate_error(exc))
+        docs_catalog = []
 
-if prompt:
-    # Append and display the user message immediately
-    st.session_state.messages.append(
-        {"role": "user", "content": prompt, "citations": None, "degraded": []}
-    )
-    with st.chat_message("user"):
-        st.markdown(prompt)
+    if docs_catalog:
 
-    # Call the API and render the assistant response
-    with st.chat_message("assistant"):
-        api_profile = PROFILE_MAP[profile_label]
-        year_min = int(year_min_input) if year_min_input is not None else None
-        year_max = int(year_max_input) if year_max_input is not None else None
+        def _queue_doc_question(q: str) -> None:
+            st.session_state.pending_prompt = q
+            st.toast("Question queued - switch to the 💬 Ask tab to view the answer.")
 
-        with st.spinner("Searching the knowledge base…"):
-            try:
-                data = call_answer_api(
-                    query=prompt,
-                    profile=api_profile,
-                    year_min=year_min,
-                    year_max=year_max,
-                )
-                answer_text: str = data.get("answer") or ""
-                citations_raw: list = data.get("citations") or []
-                degraded_stages: list = data.get("degraded_stages") or []
+        render_corpus_browser(
+            documents=docs_catalog,
+            api_url=API_URL,
+            api_key=API_KEY,
+            allowed_license_classes=active_licenses,
+            on_ask_document=_queue_doc_question,
+        )
 
-                st.markdown(answer_text)
+# --- Tab 3: Knowledge Graph Explorer (isolated in @st.fragment) ---
+if not DEMO_SAFE_MODE:
+    with tabs[2]:
 
-                if degraded_stages:
-                    st.warning(_DEGRADED_WARNING)
+        @st.fragment
+        def _kg_fragment() -> None:
+            st.markdown(
+                "Explore the top canonical entities, typed relationships, and communities "
+                "extracted across the BioCirV corpus. Click any node or pick a community to inspect."
+            )
+            components.html(_cached_kg_html(), height=690, scrolling=False)
 
-                if citations_raw:
-                    with st.expander(f"Sources ({len(citations_raw)})"):
-                        for i, citation in enumerate(citations_raw, start=1):
-                            st.markdown(render_citation_line(i, citation))
-                            if i < len(citations_raw):
-                                st.divider()
-
-                st.session_state.messages.append(
-                    {
-                        "role": "assistant",
-                        "content": answer_text,
-                        "citations": citations_raw,
-                        "degraded": degraded_stages,
-                    }
-                )
-
-            except Exception as exc:
-                error_msg = translate_error(exc)
-                st.error(error_msg)
-                # Store the error as an assistant message so history is coherent
-                st.session_state.messages.append(
-                    {
-                        "role": "assistant",
-                        "content": f"*{error_msg}*",
-                        "citations": [],
-                        "degraded": [],
-                    }
-                )
+        _kg_fragment()
