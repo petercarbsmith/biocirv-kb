@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     google_api_key: str | None = None
     gcp_project: str | None = None
     gcp_location: str = "us-central1"
+    # Vertex AI embedding models (such as gemini-embedding-001) are served from
+    # regional endpoints rather than "global". Unset inherits gcp_location when
+    # regional and falls back to "us-central1" when gcp_location is "global".
+    gcp_embedding_location: str | None = None
 
     # --- Credentials for the non-Google generation providers ----------------
     # Anthropic on Vertex uses ``gcp_project`` and application-default
@@ -128,6 +132,22 @@ class Settings(BaseSettings):
     # runs open (fine on localhost; it warns loudly at startup).
     api_keys: str | None = None
     cors_origins: str = "*"
+
+    @property
+    def resolved_embedding_gcp_location(self) -> str:
+        """Vertex AI location for embedding calls.
+
+        Vertex serves regional embedding models such as ``gemini-embedding-001``
+        from regional endpoints (for example ``us-central1``), not ``global``.
+        When ``gcp_location`` is ``global`` (as required by default generation
+        models such as ``gemini-3.6-flash``) and ``gcp_embedding_location`` is
+        unset, fall back to ``us-central1`` so embeddings do not 404.
+        """
+        if self.gcp_embedding_location:
+            return self.gcp_embedding_location
+        if self.gcp_location == "global":
+            return "us-central1"
+        return self.gcp_location
 
     @property
     def resolved_extraction_model(self) -> str:

@@ -102,6 +102,58 @@ def test_make_genai_client_requires_credentials() -> None:
         make_genai_client(Settings(google_api_key=None, gcp_project=None))
 
 
+def test_make_genai_client_routes_vertex_embeddings_away_from_global(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Vertex serves gemini-embedding-001 regionally, not from global.
+
+    Default generation models (gemini-3.6-flash) require SCI_RAG_GCP_LOCATION=global,
+    so embedding calls must fall back to us-central1 unless overridden.
+    """
+    calls: list[dict[str, object]] = []
+
+    def fake_client(**kwargs):  # type: ignore[no-untyped-def]
+        calls.append(kwargs)
+        return SimpleNamespace(**kwargs)
+
+    monkeypatch.setattr(embed_google.genai, "Client", fake_client)
+
+    settings = Settings(google_api_key=None, gcp_project="proj", gcp_location="global")
+    make_genai_client(settings, purpose="generation")
+    make_genai_client(settings, purpose="embeddings")
+
+    assert calls == [
+        {"vertexai": True, "project": "proj", "location": "global"},
+        {"vertexai": True, "project": "proj", "location": "us-central1"},
+    ]
+
+
+def test_make_genai_client_respects_explicit_and_regional_embedding_location(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    calls: list[dict[str, object]] = []
+
+    def fake_client(**kwargs):  # type: ignore[no-untyped-def]
+        calls.append(kwargs)
+        return SimpleNamespace(**kwargs)
+
+    monkeypatch.setattr(embed_google.genai, "Client", fake_client)
+
+    override = Settings(
+        google_api_key=None,
+        gcp_project="proj",
+        gcp_location="global",
+        gcp_embedding_location="europe-west1",
+    )
+    make_genai_client(override, purpose="embeddings")
+    make_genai_client(override, purpose="generation")
+
+    regional = Settings(google_api_key=None, gcp_project="proj", gcp_location="europe-west4")
+    make_genai_client(regional, purpose="embeddings")
+
+    assert calls == [
+        {"vertexai": True, "project": "proj", "location": "europe-west1"},
+        {"vertexai": True, "project": "proj", "location": "global"},
+        {"vertexai": True, "project": "proj", "location": "europe-west4"},
+    ]
+
+
 class StubGenerateClient:
     """Scripted generate_content: can reject the thinking knob or rate-limit."""
 

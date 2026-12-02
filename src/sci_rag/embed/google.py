@@ -65,9 +65,12 @@ def make_genai_client(
     if mode == "api_key":
         return genai.Client(api_key=settings.google_api_key)
     if mode == "vertex":
-        return genai.Client(
-            vertexai=True, project=settings.gcp_project, location=settings.gcp_location
+        location = (
+            settings.resolved_embedding_gcp_location
+            if purpose == "embeddings"
+            else settings.gcp_location
         )
+        return genai.Client(vertexai=True, project=settings.gcp_project, location=location)
     if purpose == "generation":
         raise RuntimeError(
             "No LLM provider credentials configured, so this project cannot generate. "
