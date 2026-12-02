@@ -22,7 +22,8 @@ renderer, including commented optional values.
 | `SCI_RAG_DATABASE_URL` | str | postgresql+asyncpg://sci_rag:sci_rag@localhost:5433/sci_rag | Async SQLAlchemy URL for Postgres with pgvector. |
 | `SCI_RAG_GOOGLE_API_KEY` | str \| NoneType | unset | Google AI Studio key. It takes precedence over Vertex when both are set. |
 | `SCI_RAG_GCP_PROJECT` | str \| NoneType | unset | Google Cloud project used for Vertex AI credentials. |
-| `SCI_RAG_GCP_LOCATION` | str | us-central1 | Vertex AI region. |
+| `SCI_RAG_GCP_LOCATION` | str | us-central1 | Vertex AI region for generation models. |
+| `SCI_RAG_GCP_EMBEDDING_LOCATION` | str \| NoneType | unset | Optional Vertex AI region for embeddings; unset inherits a regional gcp_location or falls back to us-central1 when gcp_location is global. |
 | `SCI_RAG_ANTHROPIC_API_KEY` | str \| NoneType | unset | Key for the direct Anthropic API. Unset uses Vertex AI, which needs only a GCP project. |
 | `SCI_RAG_OPENAI_API_KEY` | str \| NoneType | unset | Key for the OpenAI-compatible provider. Unset uses Vertex AI credentials against Model Garden. |
 | `SCI_RAG_OPENAI_BASE_URL` | str \| NoneType | unset | Endpoint for the OpenAI-compatible provider. Unset derives the Vertex Model Garden URL from the project and location. |

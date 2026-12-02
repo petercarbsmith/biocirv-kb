@@ -119,6 +119,7 @@ def build_mcp_server(
         """
         text_parts: list[str] = []
         citations: list[dict[str, Any]] = []
+        degraded_stages: list[str] = []
         error: dict[str, Any] | None = None
         compression: dict[str, Any] | None = None
         async for event in service.answer_stream(
@@ -129,6 +130,8 @@ def build_mcp_server(
         ):
             if event.type == "delta":
                 text_parts.append(event.data["text"])
+            elif event.type == "retrieval_done":
+                degraded_stages = list(event.data.get("degraded_stages", []))
             elif event.type == "citations":
                 citations = event.data["citations"]
             elif event.type == "error":
@@ -136,12 +139,13 @@ def build_mcp_server(
             elif event.type == "compression_done":
                 compression = {k: v for k, v in event.data.items() if not k.startswith("_")}
         if error:
-            return {"error": error, "query": query}
+            return {"error": error, "query": query, "degraded_stages": degraded_stages}
         return {
             "query": query,
             "answer": "".join(text_parts),
             "citations": [c for c in citations if c["cited"]],
             "all_sources": citations,
+            "degraded_stages": degraded_stages,
             "compression": compression,
         }
 

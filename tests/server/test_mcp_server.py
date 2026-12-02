@@ -88,6 +88,7 @@ async def test_agent_smoke_every_tool(service, demo_compression_enabled) -> None
     answer = _payload(await mcp.call_tool("answer_question", {"query": "rice straw availability"}))
     assert "[1]" in answer["answer"]
     assert answer["citations"], "expected cited sources"
+    assert answer["degraded_stages"] == []
     # The tuning belongs to the domain profile, not to the MCP contract; what
     # this pins is that the field is reported at all.
     assert answer["compression"]["enabled"] is demo_compression_enabled

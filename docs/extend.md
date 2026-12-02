@@ -117,7 +117,7 @@ On Google Cloud, the third row is the path to non-Google partner models. Vertex 
 
 !!! warning "Check model regions, including for Gemini"
 
-    `SCI_RAG_GCP_LOCATION` defaults to `us-central1`, but a regional location does not serve every model. The default generation model is served from `global`, and a deployed job calling it from `us-central1` gets a `404` on every batch. Claude and Grok also require `global`, and Grok is available only there. Set `SCI_RAG_GCP_LOCATION=global` unless you have confirmed your chosen model in your chosen region. Google embeddings work from `global` too, though slower than from a region.
+    `SCI_RAG_GCP_LOCATION` defaults to `us-central1`, but a regional location does not serve every model. The default generation model is served from `global`, and a deployed job calling it from `us-central1` gets a `404` on every batch. Claude and Grok also require `global`, and Grok is available only there. Set `SCI_RAG_GCP_LOCATION=global` unless you have confirmed your chosen model in your chosen region. While the AI Studio API-key path does not use a Vertex location, Vertex AI serves `gemini-embedding-001` from regional endpoints rather than `global`, so when `SCI_RAG_GCP_LOCATION=global` is set, Vertex embedding calls fall back to `us-central1` unless you override them with `SCI_RAG_GCP_EMBEDDING_LOCATION`.
 
     An unsupported location returns a `400`; a missing or unavailable model returns a `404`. `sci-rag doctor --probe` catches these before a pipeline run and recommends `SCI_RAG_GCP_LOCATION=global` for the location error. A `404` can also mean the model id is wrong or the project has not enabled that offering.
 
