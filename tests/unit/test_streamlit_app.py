@@ -93,7 +93,7 @@ def test_stream_answer_deltas_happy_path(monkeypatch: Any) -> None:
 
     result = StreamResult()
     statuses: list[str] = []
-    payload = build_answer_payload(query="test", profile="auto", stream=True)
+    payload = build_answer_payload(query="test", profile="deep", stream=True)
     chunks = list(
         stream_answer_deltas(
             api_url="https://example.test",
@@ -129,7 +129,7 @@ def test_stream_answer_deltas_prestream_http_retryability(monkeypatch: Any) -> N
             stream_answer_deltas(
                 api_url="https://example.test",
                 api_key="k",
-                payload=build_answer_payload(query="test", profile="auto", stream=True),
+                payload=build_answer_payload(query="test", profile="deep", stream=True),
                 result=result,
             )
         )

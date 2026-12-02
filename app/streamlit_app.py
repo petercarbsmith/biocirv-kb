@@ -90,8 +90,8 @@ if not API_URL or not API_KEY:
 # Constants
 # ---------------------------------------------------------------------------
 
-PROFILE_LABELS = ["Auto", "Quick", "Deep"]
-PROFILE_MAP = {"Auto": "auto", "Quick": "interactive", "Deep": "deep"}
+PROFILE_LABELS = ["Quick", "Deep"]
+PROFILE_MAP = {"Quick": "interactive", "Deep": "deep"}
 
 STARTER_QUESTIONS: list[tuple[str, str]] = [
     (
@@ -162,7 +162,11 @@ def _render_trace_expander(
             status = stage.get("status") or "ok"
             hits = trace_hit_count(stage)
             dur = float(stage.get("duration_ms") or 0.0)
-            icon = "✅" if status == "ok" else ("⏭️" if status in {"skipped", "disabled"} else "⚠️")
+            icon = (
+                "✅"
+                if status in {"ok", "success"}
+                else ("⏭️" if status in {"skipped", "disabled", "empty"} else "⚠️")
+            )
             with col:
                 st.markdown(f"**{icon} {name}**")
                 st.caption(f"{status} · {hits} hits · {dur:.0f} ms")
@@ -356,11 +360,11 @@ with st.sidebar:
     profile_label: str = st.radio(
         "Answer mode",
         options=PROFILE_LABELS,
-        index=0,
+        index=1,
         horizontal=True,
         help=(
-            "**Auto** routes simple questions fast and complex synthesis deep; "
-            "**Quick** uses vector + keyword; **Deep** runs all 5 layers including the graph."
+            "**Deep** runs all 5 retrieval layers including the knowledge graph; "
+            "**Quick** uses fast vector + keyword search."
         ),
     )
 
