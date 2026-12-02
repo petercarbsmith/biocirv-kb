@@ -165,9 +165,9 @@ def _render_trace_expander(
             hits = trace_hit_count(stage)
             dur = float(stage.get("duration_ms") or 0.0)
             dot_color = (
-                "#0f766e"
+                "#669f2a"
                 if status in {"ok", "success"}
-                else ("#94a3b8" if status in {"skipped", "disabled", "empty"} else "#d97706")
+                else ("#717680" if status in {"skipped", "disabled", "empty"} else "#f38744")
             )
             with col:
                 st.markdown(

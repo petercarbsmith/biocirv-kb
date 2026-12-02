@@ -30,37 +30,37 @@ def render_kg_explorer_html(snapshot: dict[str, Any]) -> str:
   * {{ box-sizing: border-box; }}
   html, body {{
     margin: 0; padding: 0; height: 100%; overflow: hidden;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: #0f172a; color: #f1f5f9; font-size: 13px;
+    font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #18222c; color: #f4f7f9; font-size: 13px;
   }}
   .app {{ display: flex; flex-direction: column; height: 100vh; }}
   .topbar {{
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 8px; padding: 8px 12px; background: #1e293b; border-bottom: 1px solid #334155;
+    gap: 8px; padding: 8px 12px; background: #22303d; border-bottom: 1px solid #3a556a;
   }}
   .title-group {{ display: flex; align-items: center; gap: 10px; }}
   .title {{ font-weight: 600; font-size: 14px; }}
   .pill {{
     font-size: 11px; padding: 2px 8px; border-radius: 999px;
-    background: #334155; color: #cbd5e1; font-family: ui-monospace, monospace;
+    background: #2e4254; color: #a2c4d4; font-family: ui-monospace, monospace;
   }}
   .controls {{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }}
   input, select, button {{
     font-size: 12px; padding: 5px 8px; border-radius: 6px;
-    border: 1px solid #475569; background: #0f172a; color: #f1f5f9;
+    border: 1px solid #3a556a; background: #18222c; color: #f4f7f9;
   }}
   input {{ width: 195px; }}
   select {{ max-width: 210px; }}
-  button {{ cursor: pointer; background: #334155; }}
-  button:hover {{ background: #475569; }}
+  button {{ cursor: pointer; background: #2e4254; }}
+  button:hover {{ background: #3a556a; }}
   .typebar {{
     display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 12px;
-    background: #1e293b; border-bottom: 1px solid #334155;
+    background: #22303d; border-bottom: 1px solid #3a556a;
   }}
   .type-btn {{
     display: inline-flex; align-items: center; gap: 5px;
     padding: 2px 8px; border-radius: 999px; font-size: 11px;
-    background: #0f172a; border: 1px solid #475569; color: #e2e8f0;
+    background: #18222c; border: 1px solid #3a556a; color: #e8f0f4;
     cursor: pointer; transition: opacity 0.15s;
   }}
   .dot {{ width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }}
@@ -80,31 +80,31 @@ def render_kg_explorer_html(snapshot: dict[str, Any]) -> str:
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
   }}
   .inspector {{
-    width: 290px; flex-shrink: 0; background: #1e293b; border-left: 1px solid #334155;
+    width: 290px; flex-shrink: 0; background: #22303d; border-left: 1px solid #3a556a;
     display: flex; flex-direction: column; min-height: 0;
   }}
   .inspector-hdr {{
-    padding: 8px 12px; border-bottom: 1px solid #334155;
+    padding: 8px 12px; border-bottom: 1px solid #3a556a;
     display: flex; align-items: center; justify-content: space-between;
-    font-size: 11px; font-weight: 600; text-transform: uppercase; color: #94a3b8;
+    font-size: 11px; font-weight: 600; text-transform: uppercase; color: #a2c4d4;
   }}
-  .link-btn {{ background: none; border: none; color: #38bdf8; font-size: 11px; padding: 0; }}
+  .link-btn {{ background: none; border: none; color: #36bffa; font-size: 11px; padding: 0; }}
   .link-btn:hover {{ background: none; text-decoration: underline; }}
   .inspector-body {{ flex: 1; overflow-y: auto; padding: 12px; font-size: 12px; line-height: 1.45; }}
   .hub-btn {{
     width: 100%; text-align: left; display: flex; align-items: center; justify-content: space-between;
     gap: 8px; padding: 5px 7px; margin-bottom: 3px; border: none; border-radius: 5px;
-    background: transparent; color: #e2e8f0;
+    background: transparent; color: #e8f0f4;
   }}
-  .hub-btn:hover {{ background: #334155; }}
+  .hub-btn:hover {{ background: #2e4254; }}
   .hub-name {{ display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
-  .muted {{ color: #94a3b8; }}
+  .muted {{ color: #a2c4d4; }}
   .mono {{ font-family: ui-monospace, monospace; }}
   .card {{
-    background: #0f172a; border: 1px solid #334155; border-radius: 6px;
+    background: #18222c; border: 1px solid #3a556a; border-radius: 6px;
     padding: 8px; margin: 8px 0;
   }}
-  .section-title {{ font-weight: 600; margin: 10px 0 5px; padding-top: 8px; border-top: 1px solid #334155; }}
+  .section-title {{ font-weight: 600; margin: 10px 0 5px; padding-top: 8px; border-top: 1px solid #3a556a; }}
   .badge {{
     display: inline-block; padding: 2px 7px; border-radius: 999px;
     font-size: 11px; font-weight: 600; color: #ffffff;
@@ -144,9 +144,9 @@ def render_kg_explorer_html(snapshot: dict[str, Any]) -> str:
 <script>
 const GRAPH = {data_json};
 const TYPE_COLORS = {{
-  Feedstock: "#10b981", Process: "#3b82f6", Product: "#f59e0b",
-  Policy: "#ef4444", Organization: "#8b5cf6", Location: "#06b6d4",
-  Metric: "#ec4899", Component: "#84cc16", Model: "#f97316",
+  Feedstock: "#669f2a", Process: "#36bffa", Product: "#f38744",
+  Policy: "#ef4444", Organization: "#8b5cf6", Location: "#456e87",
+  Metric: "#ec4899", Component: "#16b364", Model: "#f59e0b",
   Protocol: "#14b8a6", Equipment: "#6366f1",
 }};
 
