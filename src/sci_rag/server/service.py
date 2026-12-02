@@ -195,12 +195,19 @@ class RagService:
         return list(rows), int(total or 0)
 
     async def get_document(
-        self, document_id: str, *, preview_chunks: int = 8, preview_chars: int = 240
+        self,
+        document_id: str,
+        *,
+        preview_chunks: int = 8,
+        preview_chars: int = 240,
+        license_classes: list[str] | None = None,
     ) -> tuple[Document, list[Chunk]]:
         async with self.session_factory() as session:
             document = await session.get(Document, document_id)
             if document is None:
                 raise ApiError(404, "document_not_found", "No such document", document_id)
+            if license_classes is not None and document.license_class not in license_classes:
+                return document, []
             chunks = (
                 (
                     await session.execute(
