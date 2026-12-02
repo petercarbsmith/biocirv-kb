@@ -19,6 +19,7 @@ from api_client import (  # noqa: E402
     parse_sse_lines,
     render_citation_line,
     stream_answer_deltas,
+    trace_hit_count,
 )
 from kg_explorer import load_kg_snapshot, render_kg_explorer_html  # noqa: E402
 
@@ -65,7 +66,7 @@ def test_stream_answer_deltas_happy_path(monkeypatch: Any) -> None:
         'data: {"profile": "auto"}',
         "",
         "event: retrieval_done",
-        'data: {"item_count": 4, "degraded_stages": [], "traces": [{"stage": "dense", "status": "ok", "item_count": 4, "duration_ms": 120}]}',
+        'data: {"item_count": 4, "degraded_stages": [], "traces": [{"stage": "dense", "status": "ok", "candidates": 4, "duration_ms": 120}]}',
         "",
         "event: generation_started",
         'data: {"model": "gemini-3.6-flash"}',
@@ -109,8 +110,33 @@ def test_stream_answer_deltas_happy_path(monkeypatch: Any) -> None:
     assert result.interrupted is False
     assert len(result.citations) == 1
     assert len(result.traces) == 1
+    assert trace_hit_count(result.traces[0]) == 4
+    assert trace_hit_count({"stage": "bm25", "candidate_count": 7}) == 7
     assert result.model == "gemini-3.6-flash"
     assert len(statuses) == 3
+
+
+def test_stream_answer_deltas_prestream_http_retryability(monkeypatch: Any) -> None:
+    for status_code, expected_retryable in [(401, False), (429, False), (500, True)]:
+
+        @contextmanager
+        def _fake_stream(*_args: Any, code: int = status_code, **_kwargs: Any) -> Any:
+            yield _FakeStreamResponse([], status_code=code)
+
+        monkeypatch.setattr(httpx, "stream", _fake_stream)
+        result = StreamResult()
+        chunks = list(
+            stream_answer_deltas(
+                api_url="https://example.test",
+                api_key="k",
+                payload=build_answer_payload(query="test", profile="auto", stream=True),
+                result=result,
+            )
+        )
+        assert chunks == []
+        assert result.interrupted is True
+        assert result.retryable is expected_retryable
+        assert result.error_message
 
 
 def test_stream_answer_deltas_handles_midstream_error_without_done_or_citations(

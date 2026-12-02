@@ -162,7 +162,7 @@ const nodes = GRAPH.nodes.map((n, i) => {{
 const edges = GRAPH.edges.map((e) => ({{ s: e[0], t: e[1], rel: e[2], w: e[3] }}));
 
 document.getElementById("stats-pill").textContent =
-  `Top ${{nodes.length}} of ${{GRAPH.stats[0].toLocaleString()}} entities · ${{edges.length}} edges · ${{GRAPH.stats[2]}} communities`;
+  `Top ${{nodes.length}} of ${{GRAPH.stats[0].toLocaleString()}} entities · ${{edges.length}} of ${{GRAPH.stats[1].toLocaleString()}} edges · ${{GRAPH.stats[2]}} communities`;
 
 const commSel = document.getElementById("comm-select");
 GRAPH.comms.forEach((c, idx) => {{
@@ -209,7 +209,7 @@ let panStart = {{ x: 0, y: 0, cx: 0, cy: 0 }};
 let searchQuery = "", selectedComm = -1, selectedRel = "ALL", alpha = 1.0;
 
 function esc(s) {{
-  return String(s || "").replace(/[&<>"]/g, (c) => ({{ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }}[c]));
+  return String(s || "").replace(/[&<>"']/g, (c) => ({{ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }}[c]));
 }}
 
 function renderDefaultInspector() {{

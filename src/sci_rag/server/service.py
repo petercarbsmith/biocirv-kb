@@ -206,8 +206,10 @@ class RagService:
             document = await session.get(Document, document_id)
             if document is None:
                 raise ApiError(404, "document_not_found", "No such document", document_id)
-            if license_classes is not None and document.license_class not in license_classes:
-                return document, []
+            if license_classes is not None:
+                allowed = {lc.strip().lower() for lc in license_classes if lc.strip()}
+                if document.license_class.strip().lower() not in allowed:
+                    return document, []
             chunks = (
                 (
                     await session.execute(

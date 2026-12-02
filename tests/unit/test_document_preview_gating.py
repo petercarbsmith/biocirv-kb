@@ -127,12 +127,24 @@ async def test_rest_and_mcp_get_document_enforce_preview_gating_parity() -> None
     assert body_res["chunks"] == []
     assert body_res["previews_restricted"] is True
 
-    # REST: public document within allowlist returns preview
-    r_pub = client.get("/v1/documents/pub-1?license_classes=public,open_commercial")
+    # REST: public document within allowlist returns preview (case-insensitive)
+    r_pub = client.get("/v1/documents/pub-1?license_classes=Public,open_commercial")
     assert r_pub.status_code == 200
     body_pub = r_pub.json()
     assert len(body_pub["chunks"]) == 1
     assert body_pub["previews_restricted"] is False
+
+    # REST: empty license_classes fails closed (withholds even public previews)
+    r_empty = client.get("/v1/documents/pub-1?license_classes=")
+    assert r_empty.status_code == 200
+    assert r_empty.json()["chunks"] == []
+    assert r_empty.json()["previews_restricted"] is True
+
+    # REST: omitted license_classes preserves backward-compatible open default
+    r_open = client.get("/v1/documents/res-1")
+    assert r_open.status_code == 200
+    assert len(r_open.json()["chunks"]) == 1
+    assert r_open.json()["previews_restricted"] is False
 
     # MCP parity
     _mcp, tools = build_mcp_server(service)
@@ -140,6 +152,6 @@ async def test_rest_and_mcp_get_document_enforce_preview_gating_parity() -> None
     assert mcp_res["chunks"] == []
     assert mcp_res["previews_restricted"] is True
 
-    mcp_pub = await tools["get_document"]("pub-1", license_classes=["public", "open_commercial"])
+    mcp_pub = await tools["get_document"]("pub-1", license_classes=["Public", "open_commercial"])
     assert len(mcp_pub["chunks"]) == 1
     assert mcp_pub["previews_restricted"] is False

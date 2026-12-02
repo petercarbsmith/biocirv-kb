@@ -76,10 +76,15 @@ async def get_document(
     allowed: list[str] | None = None
     if license_classes is not None:
         allowed = [
-            part.strip() for item in license_classes for part in item.split(",") if part.strip()
+            part.strip().lower()
+            for item in license_classes
+            for part in item.split(",")
+            if part.strip()
         ]
     document, chunks = await service.get_document(document_id, license_classes=allowed)
-    previews_restricted = allowed is not None and document.license_class not in allowed
+    previews_restricted = allowed is not None and document.license_class.strip().lower() not in set(
+        allowed
+    )
     return DocumentDetail(
         **_summary(document).model_dump(),
         source_ref=document.source_ref,

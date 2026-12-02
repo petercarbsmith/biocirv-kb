@@ -155,11 +155,24 @@ def parse_sse_lines(lines: Iterable[str]) -> Iterator[tuple[str, dict[str, Any]]
         if line.startswith("event:"):
             event_name = line[len("event:") :].strip() or "message"
         elif line.startswith("data:"):
-            data_lines.append(line[len("data:") :].lstrip())
+            val = line[len("data:") :]
+            data_lines.append(val[1:] if val.startswith(" ") else val)
 
     emitted = _flush()
     if emitted is not None:
         yield emitted
+
+
+def trace_hit_count(stage: dict[str, Any]) -> int:
+    """Return the candidate count from either SSE (``candidates``) or JSON (``candidate_count``)."""
+    for key in ("candidates", "candidate_count", "item_count", "count"):
+        val = stage.get(key)
+        if isinstance(val, int):
+            return val
+    return 0
+
+
+_NON_RETRYABLE_STATUS_CODES = frozenset({400, 401, 403, 404, 422, 429})
 
 
 @dataclass
@@ -175,6 +188,7 @@ class StreamResult:
     finish_reason: str | None = None
     completed: bool = False
     interrupted: bool = False
+    retryable: bool = True
     error_message: str | None = None
 
     @property
@@ -257,6 +271,7 @@ def stream_answer_deltas(
                     result.completed = True
                 elif event_name == "error":
                     result.interrupted = True
+                    result.retryable = False
                     msg = data.get("message") or "Answer generation failed."
                     result.error_message = str(msg)
                     return
@@ -264,9 +279,15 @@ def stream_answer_deltas(
         if not result.completed and not result.interrupted:
             # Connection closed prematurely without a done event.
             result.interrupted = True
+            result.retryable = True
             result.error_message = _SERVER_ERROR_MESSAGE
+    except httpx.HTTPStatusError as exc:
+        result.interrupted = True
+        result.retryable = exc.response.status_code not in _NON_RETRYABLE_STATUS_CODES
+        result.error_message = translate_error(exc)
     except Exception as exc:
         result.interrupted = True
+        result.retryable = True
         result.error_message = translate_error(exc)
 
 

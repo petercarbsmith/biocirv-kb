@@ -39,6 +39,7 @@ from api_client import (  # noqa: E402
     fetch_status,
     render_citation_line,
     stream_answer_deltas,
+    trace_hit_count,
     translate_error,
 )
 from corpus_browser import render_corpus_browser  # noqa: E402
@@ -159,7 +160,7 @@ def _render_trace_expander(
             col = cols[i % len(cols)]
             name = stage.get("stage") or "stage"
             status = stage.get("status") or "ok"
-            hits = stage.get("item_count", stage.get("count", 0))
+            hits = trace_hit_count(stage)
             dur = float(stage.get("duration_ms") or 0.0)
             icon = "✅" if status == "ok" else ("⏭️" if status in {"skipped", "disabled"} else "⚠️")
             with col:
@@ -263,7 +264,16 @@ def _execute_query(
         st.write_stream(stream_gen)
 
         if result.interrupted and not result.full_text:
-            # No partial text was rendered yet; try synchronous fallback once cleanly.
+            if not result.retryable:
+                err = result.error_message or "Request failed."
+                status_box.update(label="Request failed", state="error")
+                st.error(err)
+                st.session_state.messages.append(
+                    {"role": "assistant", "content": f"*{err}*", "interrupted": True}
+                )
+                return
+
+            # No partial text was rendered yet and error is retryable; try sync fallback once.
             status_box.update(label="Retrying request...", state="running")
             try:
                 data = call_answer_sync(api_url=API_URL, api_key=API_KEY, payload=payload)
