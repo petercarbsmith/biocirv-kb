@@ -8,6 +8,7 @@ is never sent over the wire for open-only viewers.
 
 from __future__ import annotations
 
+import html
 from collections.abc import Callable
 from typing import Any
 
@@ -16,9 +17,9 @@ from api_client import (
     LICENSE_BADGES,
     citation_url,
     fetch_document_detail,
-    format_license_badge,
     translate_error,
 )
+from styles import license_pill_html
 
 
 def _filter_documents(
@@ -121,7 +122,7 @@ def render_corpus_browser(
             doc_id = str(doc["id"])
             title = doc.get("title") or "Untitled"
             year = doc.get("publication_year") or "n.d."
-            badge = format_license_badge(doc.get("license_class"))
+            pill = license_pill_html(doc.get("license_class"))
             chunks = doc.get("chunk_count") or 0
             selected = st.session_state.selected_doc_id == doc_id
 
@@ -131,8 +132,14 @@ def render_corpus_browser(
                     st.markdown(f"**{title}** ({year})")
                     authors = doc.get("authors") or []
                     author_str = ", ".join(authors[:3]) + (" et al." if len(authors) > 3 else "")
-                    meta_bits = [b for b in [author_str, f"{chunks} chunks", badge] if b]
-                    st.caption(" · ".join(meta_bits))
+                    meta_bits = " &middot; ".join(
+                        html.escape(b) for b in [author_str, f"{chunks} chunks"] if b
+                    )
+                    st.markdown(
+                        f'{pill} <span style="color:#64748b;font-size:0.8rem;margin-left:6px;">'
+                        f"{meta_bits}</span>",
+                        unsafe_allow_html=True,
+                    )
                 with c2:
                     if st.button(
                         "Viewing" if selected else "Inspect",
@@ -156,12 +163,16 @@ def render_corpus_browser(
 
             title = detail.get("title") or "Untitled"
             st.subheader(title)
-            badge = format_license_badge(detail.get("license_class"))
+            pill = license_pill_html(detail.get("license_class"))
             yr = detail.get("publication_year") or "n.d."
             pages = detail.get("page_count")
             chunks_n = detail.get("chunk_count") or 0
-            page_str = f"{pages} pages · " if pages else ""
-            st.markdown(f"{badge} · **{yr}** · {page_str}{chunks_n} chunks")
+            page_str = f"{pages} pages &middot; " if pages else ""
+            st.markdown(
+                f'{pill} <span style="color:#475569;font-size:0.85rem;margin-left:6px;">'
+                f"<strong>{yr}</strong> &middot; {page_str}{chunks_n} passages</span>",
+                unsafe_allow_html=True,
+            )
 
             if detail.get("formatted_citation"):
                 st.caption(detail["formatted_citation"])
