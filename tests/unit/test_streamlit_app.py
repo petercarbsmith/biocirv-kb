@@ -226,11 +226,10 @@ def test_kg_snapshot_and_html_have_no_external_cdn_scripts() -> None:
 def test_hero_header_and_about_footer_links_and_portal_disabled() -> None:
     hero = hero_header_html({"documents": 12, "chunks": 340, "entities": 56, "communities": 7})
     hero_hrefs = re.findall(r'href="([^"]+)"', hero)
-    hero_hosts = {urlparse(h).netloc for h in hero_hrefs}
-    assert "biocirv.beamcircular.org" not in hero_hosts
+    assert all(urlparse(h).hostname != "biocirv.beamcircular.org" for h in hero_hrefs)
     assert 'aria-disabled="true"' in hero
     assert "Coming soon" in hero
-    assert "calbioscape.org" in hero_hosts
+    assert any(urlparse(h).hostname == "calbioscape.org" for h in hero_hrefs)
     assert any(
         urlparse(h).netloc == "github.com"
         and urlparse(h).path == "/petercarbsmith/biocirv-kb/issues/new"
