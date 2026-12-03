@@ -20,6 +20,7 @@ from api_client import (  # noqa: E402
     OPEN_LICENSE_CLASSES,
     StreamResult,
     build_answer_payload,
+    build_history_payload,
     citation_url,
     parse_sse_lines,
     render_citation_line,
@@ -83,13 +84,13 @@ class _FakeStreamResponse:
 def test_stream_answer_deltas_happy_path(monkeypatch: Any) -> None:
     sse_lines = [
         "event: retrieval_started",
-        'data: {"profile": "auto"}',
+        'data: {"profile": "auto", "mode": "synthesis"}',
         "",
         "event: retrieval_done",
-        'data: {"item_count": 4, "degraded_stages": [], "traces": [{"stage": "dense", "status": "ok", "candidates": 4, "duration_ms": 120}]}',
+        'data: {"item_count": 4, "standalone_query": "almond shell lignin composition", "degraded_stages": [], "traces": [{"stage": "dense", "status": "ok", "candidates": 4, "duration_ms": 120}]}',
         "",
         "event: generation_started",
-        'data: {"model": "gemini-3.6-flash"}',
+        'data: {"model": "gemini-3.6-flash", "mode": "synthesis"}',
         "",
         "event: delta",
         'data: {"text": "Almond shells "}',
@@ -133,6 +134,8 @@ def test_stream_answer_deltas_happy_path(monkeypatch: Any) -> None:
     assert trace_hit_count(result.traces[0]) == 4
     assert trace_hit_count({"stage": "bm25", "candidate_count": 7}) == 7
     assert result.model == "gemini-3.6-flash"
+    assert result.mode == "synthesis"
+    assert result.standalone_query == "almond shell lignin composition"
     assert len(statuses) == 3
 
 
@@ -443,3 +446,97 @@ def test_no_hardcoded_mockup_placeholders_in_app_python() -> None:
         text = py_file.read_text(encoding="utf-8")
         assert "DOC_ENTS" not in text, f"Mockup placeholder DOC_ENTS found in {py_file.name}"
         assert "Sample passage" not in text, f"Mockup text found in {py_file.name}"
+
+
+def test_build_history_payload_filters_interrupted_scope_and_bounds_turns() -> None:
+    open_scope = {
+        "license_classes": ["open_commercial", "open_noncommercial", "public"],
+        "year_min": None,
+        "year_max": None,
+    }
+    restricted_scope = {
+        "license_classes": ["open_commercial", "open_noncommercial", "public", "restricted"],
+        "year_min": None,
+        "year_max": None,
+    }
+    messages = [
+        {"role": "user", "content": f"Question {i}", "scope": open_scope, "interrupted": False}
+        if i % 2 == 0
+        else {
+            "role": "assistant",
+            "content": f"Answer {i}",
+            "scope": open_scope,
+            "interrupted": i == 3,
+        }
+        for i in range(10)
+    ]
+    turns = build_history_payload(
+        messages,
+        max_turns=6,
+        current_license_classes=["public", "open_commercial", "open_noncommercial"],
+    )
+    assert len(turns) == 6
+    assert all(t["content"] != "Answer 3" for t in turns)
+    assert turns[-1] == {"role": "assistant", "content": "Answer 9"}
+
+    # B1: narrowing from restricted to public/open must exclude restricted-scope turns.
+    mixed = [
+        {
+            "role": "user",
+            "content": "Restricted question",
+            "scope": restricted_scope,
+            "interrupted": False,
+        },
+        {
+            "role": "assistant",
+            "content": "Confidential figure 999",
+            "scope": restricted_scope,
+            "interrupted": False,
+        },
+        {
+            "role": "user",
+            "content": "Public question",
+            "scope": open_scope,
+            "interrupted": False,
+        },
+    ]
+    filtered = build_history_payload(
+        mixed,
+        current_license_classes=["public", "open_commercial", "open_noncommercial"],
+    )
+    assert filtered == [{"role": "user", "content": "Public question"}]
+
+    # Narrowing year window must also drop turns answered under an unbounded window.
+    year_filtered = build_history_payload(
+        mixed,
+        current_license_classes=["public", "open_commercial", "open_noncommercial"],
+        current_year_min=2023,
+    )
+    assert year_filtered == []
+
+    payload = build_answer_payload(
+        query="Follow-up?",
+        profile="deep",
+        mode="synthesis",
+        history=filtered,
+    )
+    assert payload["mode"] == "synthesis"
+    assert "top_k" not in payload
+    assert "max_per_document" not in payload
+    assert payload["history"] == filtered
+
+    uncited_line = render_citation_line(
+        2, {"title": "Extra Report", "license_class": "public", "cited": False}
+    )
+    assert "Retrieved context" in uncited_line
+
+    finalized = finalize_assistant_message(
+        full_text="Synthesized answer [1].",
+        profile="deep",
+        mode="synthesis",
+        standalone_query="almond shell lignin",
+        scope=open_scope,
+    )
+    assert finalized["mode"] == "synthesis"
+    assert finalized["standalone_query"] == "almond shell lignin"
+    assert finalized["scope"] == open_scope

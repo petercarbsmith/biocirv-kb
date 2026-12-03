@@ -118,7 +118,8 @@ def render_citation_line(idx: int, citation: dict[str, Any]) -> str:
         body = " ".join(parts)
 
     link = f" · [Open source]({url})" if url else ""
-    return f"**[{idx}]** {body}  \n{badge}{link}"
+    context_tag = " · `Retrieved context`" if citation.get("cited") is False else ""
+    return f"**[{idx}]** {body}  \n{badge}{context_tag}{link}"
 
 
 def parse_sse_lines(lines: Iterable[str]) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -184,6 +185,8 @@ class StreamResult:
     traces: list[dict[str, Any]] = field(default_factory=list)
     degraded_stages: list[str] = field(default_factory=list)
     profile: str | None = None
+    mode: str | None = None
+    standalone_query: str | None = None
     model: str | None = None
     finish_reason: str | None = None
     completed: bool = False
@@ -200,11 +203,74 @@ def _headers(api_key: str) -> dict[str, str]:
     return {"X-API-Key": api_key}
 
 
+def _scope_compatible(
+    message_scope: dict[str, Any] | None,
+    *,
+    current_license_classes: list[str] | None,
+    current_year_min: int | None,
+    current_year_max: int | None,
+) -> bool:
+    """Return True only when a prior turn's scope is no broader than the current scope.
+
+    Prevents a turn answered under restricted or wider-date scope from leaking
+    into follow-up rewriting after the user narrows rights or year filters.
+    """
+    if current_license_classes is None and current_year_min is None and current_year_max is None:
+        return True
+    if not isinstance(message_scope, dict):
+        return False
+
+    if current_license_classes is not None:
+        msg_licenses = message_scope.get("license_classes")
+        if not isinstance(msg_licenses, list):
+            return False
+        allowed_now = {lc.strip().lower() for lc in current_license_classes}
+        used_then = {str(lc).strip().lower() for lc in msg_licenses}
+        if not used_then.issubset(allowed_now):
+            return False
+
+    msg_ymin = message_scope.get("year_min")
+    msg_ymax = message_scope.get("year_max")
+    if current_year_min is not None and (msg_ymin is None or msg_ymin < current_year_min):
+        return False
+    return not (current_year_max is not None and (msg_ymax is None or msg_ymax > current_year_max))
+
+
+def build_history_payload(
+    messages: list[dict[str, Any]],
+    *,
+    max_turns: int = 6,
+    current_license_classes: list[str] | None = None,
+    current_year_min: int | None = None,
+    current_year_max: int | None = None,
+) -> list[dict[str, str]]:
+    """Extract the most recent completed chat turns compatible with the current scope."""
+    turns: list[dict[str, str]] = []
+    for msg in messages:
+        if msg.get("interrupted"):
+            continue
+        if not _scope_compatible(
+            msg.get("scope"),
+            current_license_classes=current_license_classes,
+            current_year_min=current_year_min,
+            current_year_max=current_year_max,
+        ):
+            continue
+        role = msg.get("role")
+        content = msg.get("content")
+        if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+            turns.append({"role": role, "content": content.strip()[:2000]})
+    return turns[-max_turns:]
+
+
 def build_answer_payload(
     *,
     query: str,
     profile: str,
-    top_k: int = 8,
+    top_k: int | None = None,
+    mode: str | None = None,
+    max_per_document: int | None = None,
+    history: list[dict[str, str]] | None = None,
     stream: bool = True,
     year_min: int | None = None,
     year_max: int | None = None,
@@ -214,6 +280,9 @@ def build_answer_payload(
         "query": query,
         "profile": profile,
         "top_k": top_k,
+        "mode": mode,
+        "max_per_document": max_per_document,
+        "history": history if history else None,
         "stream": stream,
         "year_min": year_min,
         "year_max": year_max,
@@ -247,16 +316,21 @@ def stream_answer_deltas(
             for event_name, data in parse_sse_lines(resp.iter_lines()):
                 if event_name == "retrieval_started":
                     result.profile = data.get("profile") or result.profile
+                    result.mode = data.get("mode") or result.mode
                     if on_status:
                         on_status(f"Searching knowledge base ({result.profile or 'auto'})...")
                 elif event_name == "retrieval_done":
                     result.degraded_stages = list(data.get("degraded_stages") or [])
                     result.traces = list(data.get("traces") or [])
+                    sq = data.get("standalone_query")
+                    if isinstance(sq, str) and sq.strip():
+                        result.standalone_query = sq.strip()
                     count = data.get("item_count", 0)
                     if on_status:
                         on_status(f"Found {count} grounded passage(s); drafting answer...")
                 elif event_name == "generation_started":
                     result.model = data.get("model")
+                    result.mode = data.get("mode") or result.mode
                     if on_status:
                         on_status("Streaming cited answer...")
                 elif event_name == "delta":
@@ -296,7 +370,7 @@ def call_answer_sync(
     api_url: str,
     api_key: str,
     payload: dict[str, Any],
-    timeout: float = 90.0,
+    timeout: float = 120.0,
 ) -> dict[str, Any]:
     """Call ``POST /v1/answer`` with ``stream: false`` and return JSON."""
     sync_payload = {**payload, "stream": False}
