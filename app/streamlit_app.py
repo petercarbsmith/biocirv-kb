@@ -34,6 +34,7 @@ from api_client import (  # noqa: E402
     OPEN_LICENSE_CLASSES,
     StreamResult,
     build_answer_payload,
+    build_history_payload,
     call_answer_sync,
     fetch_all_documents,
     fetch_status,
@@ -106,6 +107,8 @@ if not API_URL or not API_KEY:
 
 PROFILE_LABELS = ["Quick", "Deep"]
 PROFILE_MAP = {"Quick": "interactive", "Deep": "deep"}
+ANSWER_MODE_LABELS = ["Synthesis", "Strict"]
+ANSWER_MODE_MAP = {"Synthesis": "synthesis", "Strict": "strict"}
 _LANDING_CONTENT = load_landing_content()
 THEMES: list[dict[str, Any]] = list(_LANDING_CONTENT.get("themes") or [])
 TOUR_STEPS: list[dict[str, Any]] = list(_LANDING_CONTENT.get("tour") or [])
@@ -148,13 +151,17 @@ def _render_trace_expander(
     traces: list[dict[str, Any]],
     *,
     profile: str | None = None,
+    mode: str | None = None,
     model: str | None = None,
 ) -> None:
     if not traces:
         return
     total_ms = sum(float(t.get("duration_ms") or 0.0) for t in traces)
+    mode_label = mode or "server default"
     meta = " · ".join(
-        p for p in [profile, f"{total_ms / 1000:.1f}s" if total_ms else None, model] if p
+        p
+        for p in [profile, mode_label, f"{total_ms / 1000:.1f}s" if total_ms else None, model]
+        if p
     )
     label = f"Retrieval Trace ({meta})" if meta else "Retrieval Trace"
     with st.expander(label, expanded=False):
@@ -182,6 +189,9 @@ def _render_trace_expander(
 
 
 def _render_assistant_extras(message: dict[str, Any]) -> None:
+    standalone = message.get("standalone_query")
+    if isinstance(standalone, str) and standalone.strip():
+        st.caption(f"Interpreted follow-up as: {standalone.strip()}")
     if message.get("interrupted"):
         err_detail = message.get("error_message")
         st.warning(f"{INTERRUPTED_WARNING} ({err_detail})" if err_detail else INTERRUPTED_WARNING)
@@ -190,7 +200,14 @@ def _render_assistant_extras(message: dict[str, Any]) -> None:
 
     citations: list[dict[str, Any]] = message.get("citations") or []
     if citations:
-        with st.expander(f"Sources ({len(citations)})", expanded=False):
+        cited_count = sum(1 for c in citations if c.get("cited"))
+        has_cited_flags = any("cited" in c for c in citations)
+        sources_label = (
+            f"Sources ({cited_count} cited / {len(citations)} retrieved)"
+            if has_cited_flags
+            else f"Sources ({len(citations)})"
+        )
+        with st.expander(sources_label, expanded=False):
             for i, citation in enumerate(citations, start=1):
                 st.markdown(render_citation_line(i, citation))
                 if i < len(citations):
@@ -201,6 +218,7 @@ def _render_assistant_extras(message: dict[str, Any]) -> None:
         _render_trace_expander(
             traces,
             profile=message.get("profile"),
+            mode=message.get("mode"),
             model=message.get("model"),
         )
 
@@ -209,14 +227,30 @@ def _execute_query(
     *,
     prompt: str,
     api_profile: str,
+    answer_mode: str,
     year_min: int | None,
     year_max: int | None,
     license_classes: list[str],
 ) -> None:
+    current_scope = {
+        "license_classes": sorted(license_classes),
+        "year_min": year_min,
+        "year_max": year_max,
+    }
+    # Capture completed prior turns whose scope is no broader than the current
+    # scope before appending the new user message.
+    prior_history = build_history_payload(
+        st.session_state.messages,
+        current_license_classes=license_classes,
+        current_year_min=year_min,
+        current_year_max=year_max,
+    )
+
     st.session_state.messages.append(
         {
             "role": "user",
             "content": prompt,
+            "scope": current_scope,
             "citations": [],
             "degraded": [],
             "traces": [],
@@ -227,9 +261,14 @@ def _execute_query(
         st.markdown(prompt)
 
     with st.chat_message("assistant"):
+        # Leave top_k and max_per_document unset so the server's per-mode
+        # domain defaults (answer.strict / answer.synthesis) remain the single
+        # source of truth.
         payload = build_answer_payload(
             query=prompt,
             profile=api_profile,
+            mode=answer_mode,
+            history=prior_history,
             stream=not DEMO_SAFE_MODE,
             year_min=year_min,
             year_max=year_max,
@@ -239,6 +278,7 @@ def _execute_query(
         placeholder_msg = finalize_assistant_message(
             full_text="",
             profile=api_profile,
+            scope=current_scope,
             interrupted=True,
         )
         st.session_state.messages.append(placeholder_msg)
@@ -254,6 +294,9 @@ def _execute_query(
                         degraded_stages=data.get("degraded_stages") or [],
                         traces=data.get("traces") or [],
                         profile=api_profile,
+                        mode=data.get("mode"),
+                        standalone_query=data.get("standalone_query"),
+                        scope=current_scope,
                         model=data.get("model"),
                         interrupted=False,
                     )
@@ -266,12 +309,15 @@ def _execute_query(
                     st.session_state.messages[msg_idx] = finalize_assistant_message(
                         full_text="",
                         profile=api_profile,
+                        scope=current_scope,
                         interrupted=True,
                         error_message=err,
                     )
             return
 
-        # Streaming SSE path with graceful fallback if transport fails before any token
+        # Streaming SSE path with graceful fallback if transport fails before any token.
+        # Keep result.mode as None until echoed by the server so an older backend
+        # that ignores `mode` is never mislabeled in the trace header.
         result = StreamResult(profile=api_profile)
         status_box = st.status("Searching the knowledge base...", expanded=False)
 
@@ -299,6 +345,7 @@ def _execute_query(
                 st.session_state.messages[msg_idx] = finalize_assistant_message(
                     full_text="",
                     profile=api_profile,
+                    scope=current_scope,
                     interrupted=True,
                     error_message=err,
                 )
@@ -315,6 +362,9 @@ def _execute_query(
                     degraded_stages=data.get("degraded_stages") or [],
                     traces=data.get("traces") or [],
                     profile=api_profile,
+                    mode=data.get("mode"),
+                    standalone_query=data.get("standalone_query"),
+                    scope=current_scope,
                     model=data.get("model"),
                     interrupted=False,
                 )
@@ -329,6 +379,7 @@ def _execute_query(
                 st.session_state.messages[msg_idx] = finalize_assistant_message(
                     full_text="",
                     profile=api_profile,
+                    scope=current_scope,
                     interrupted=True,
                     error_message=err,
                 )
@@ -345,6 +396,9 @@ def _execute_query(
             degraded_stages=result.degraded_stages,
             traces=result.traces,
             profile=result.profile or api_profile,
+            mode=result.mode,
+            standalone_query=result.standalone_query,
+            scope=current_scope,
             model=result.model,
             interrupted=result.interrupted,
             error_message=result.error_message,
@@ -376,6 +430,8 @@ except Exception:
 
 if "profile_label" not in st.session_state:
     st.session_state.profile_label = "Deep"
+if "answer_mode_label" not in st.session_state:
+    st.session_state.answer_mode_label = "Synthesis"
 if "include_restricted" not in st.session_state:
     st.session_state.include_restricted = False
 if "year_min_input" not in st.session_state:
@@ -426,11 +482,14 @@ with tabs[0]:
                 if st.session_state.include_restricted
                 else "Public & Open Access"
             )
-            st.caption(f"Mode: **{st.session_state.profile_label}** · Scope: **{_cur_scope}**")
+            st.caption(
+                f"Mode: **{st.session_state.profile_label}** · "
+                f"Style: **{st.session_state.answer_mode_label}** · Scope: **{_cur_scope}**"
+            )
         with form_col2:
             submitted = st.form_submit_button("Ask →", type="primary", use_container_width=True)
 
-    ctrl_col1, ctrl_col2, ctrl_col3, ctrl_col4 = st.columns([1.4, 1.8, 1.4, 1.2])
+    ctrl_col1, ctrl_col2, ctrl_col3, ctrl_col4, ctrl_col5 = st.columns([1.2, 1.5, 1.5, 1.3, 1.2])
     with ctrl_col1:
         profile_label: str = st.radio(
             "Retrieval mode",
@@ -439,11 +498,25 @@ with tabs[0]:
             label_visibility="collapsed",
             key="profile_label",
             help=(
-                "**Deep** runs all 5 retrieval layers including the knowledge graph; "
+                "**Deep** runs all retrieval layers including the knowledge graph; "
                 "**Quick** uses fast vector + keyword search."
             ),
         )
-    with ctrl_col2, st.popover("Scope & year filters", use_container_width=True):
+    with ctrl_col2:
+        answer_mode_label: str = st.radio(
+            "Answer style",
+            options=ANSWER_MODE_LABELS,
+            horizontal=True,
+            label_visibility="collapsed",
+            key="answer_mode_label",
+            help=(
+                "**Synthesis** uses the domain profile's synthesis budget and per-document "
+                "diversity cap to compare pathways, trade-offs, and exact unit conversions "
+                "with [n] citations; **Strict** returns a concise extractive summary using "
+                "the strict budget."
+            ),
+        )
+    with ctrl_col3, st.popover("Scope & year filters", use_container_width=True):
         include_restricted: bool = st.checkbox(
             "Include institutional (restricted) sources",
             key="include_restricted",
@@ -471,7 +544,7 @@ with tabs[0]:
                 placeholder="Any",
                 key="year_max_input",
             )
-    with ctrl_col3:
+    with ctrl_col4:
         if include_restricted:
             st.markdown(
                 '<div class="scope-pill scope-restricted">Institutional Scope</div>',
@@ -484,7 +557,7 @@ with tabs[0]:
                 unsafe_allow_html=True,
             )
             active_licenses = list(OPEN_LICENSE_CLASSES)
-    with ctrl_col4:
+    with ctrl_col5:
         if st.button("New conversation", use_container_width=True):
             st.session_state.messages = []
             st.rerun()
@@ -503,6 +576,7 @@ with tabs[0]:
             _execute_query(
                 prompt=active_prompt,
                 api_profile=PROFILE_MAP[profile_label],
+                answer_mode=ANSWER_MODE_MAP[answer_mode_label],
                 year_min=int(year_min_input) if year_min_input is not None else None,
                 year_max=int(year_max_input) if year_max_input is not None else None,
                 license_classes=active_licenses,

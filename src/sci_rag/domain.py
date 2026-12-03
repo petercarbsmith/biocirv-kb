@@ -131,6 +131,59 @@ class CompressionTuning(BaseModel):
     )
 
 
+AnswerMode = Literal["strict", "synthesis"]
+
+
+class AnswerModeTuning(BaseModel):
+    """Per-mode source budget and per-document diversity cap."""
+
+    top_k: int = Field(
+        default=8,
+        ge=1,
+        le=20,
+        description="Default number of retrieved sources passed to answer generation in this mode.",
+    )
+    max_per_document: int | None = Field(
+        default=None,
+        ge=1,
+        le=20,
+        description=(
+            "Maximum chunks taken from a single document before overflow backfill in this mode. "
+            "Unset applies no per-document cap."
+        ),
+    )
+
+
+class AnswerTuning(BaseModel):
+    """Grounded answer contract and per-mode retrieval defaults.
+
+    Defaults keep the single-pass extractive contract until a domain profile
+    or caller opts into cross-source synthesis or a per-document chunk cap.
+    Keeping budgets per mode prevents ``strict`` requests from inheriting a
+    wider ``synthesis`` budget silently.
+    """
+
+    mode: AnswerMode = Field(
+        default="strict",
+        description=(
+            "Default answer contract when a request omits mode: 'strict' keeps answers "
+            "tightly extractive; 'synthesis' allows cross-source comparisons and transparent "
+            "unit conversions anchored to numbered citations."
+        ),
+    )
+    strict: AnswerModeTuning = Field(
+        default_factory=AnswerModeTuning,
+        description="Default source budget and per-document cap for strict mode.",
+    )
+    synthesis: AnswerModeTuning = Field(
+        default_factory=AnswerModeTuning,
+        description="Default source budget and per-document cap for synthesis mode.",
+    )
+
+    def tuning_for(self, mode: AnswerMode) -> AnswerModeTuning:
+        return self.synthesis if mode == "synthesis" else self.strict
+
+
 class DomainConfig(BaseModel):
     name: str
     description: str = ""
@@ -141,6 +194,10 @@ class DomainConfig(BaseModel):
     compression: CompressionTuning = Field(
         default_factory=CompressionTuning,
         description="Question-aware chunk compression before answer prompt assembly.",
+    )
+    answer: AnswerTuning = Field(
+        default_factory=AnswerTuning,
+        description="Grounded answer contract and per-document source diversity.",
     )
 
 

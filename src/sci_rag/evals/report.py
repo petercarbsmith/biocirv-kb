@@ -176,6 +176,7 @@ def retrieval_payload(
     snapshot: str | None = None,
     questions: list[SeedQuestion] | None = None,
     provenance: dict[str, Any] | None = None,
+    config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The machine-readable report.
 
@@ -192,6 +193,8 @@ def retrieval_payload(
         "provenance": provenance or {},
         "corpus": fingerprint,
     }
+    if config is not None:
+        payload["config"] = config
     if questions is not None:
         payload["ground_truth"] = ground_truth_counts([q.tags for q in questions])
     payload["configs"] = [
@@ -212,6 +215,7 @@ def retrieval_markdown(
     fingerprint: dict[str, Any],
     *,
     questions: list[SeedQuestion] | None = None,
+    config: dict[str, Any] | None = None,
 ) -> str:
     lines = [
         "# Retrieval evaluation",
@@ -219,6 +223,17 @@ def retrieval_markdown(
         f"Corpus: {fingerprint.get('documents')} documents, {fingerprint.get('chunks')} chunks, "
         f"{fingerprint.get('entities')} entities, {fingerprint.get('communities')} communities.",
         f"Embedding versions: {', '.join(fingerprint.get('embedding_versions', [])) or 'none'}.",
+    ]
+    if config:
+        parts: list[str] = []
+        if "limit" in config:
+            parts.append(f"limit `{config['limit']}`")
+        if "max_per_document" in config:
+            cap = config["max_per_document"]
+            parts.append(f"max_per_document `{cap if cap is not None else 'none'}`")
+        if parts:
+            lines.append(f"Retrieval configuration: {', '.join(parts)}.")
+    lines += [
         "",
         "| Config | hit@5 | hit@10 | MRR | nDCG@10 | questions |",
         "|--------|------:|-------:|----:|--------:|----------:|",
@@ -335,11 +350,24 @@ def answers_markdown(
             ),
             "",
         ]
-    if config and "compression" in config:
-        lines += [
-            f"Contextual compression: `{'enabled' if config['compression'] else 'disabled'}`.",
-            "",
-        ]
+    if config:
+        parts: list[str] = []
+        if "mode" in config:
+            parts.append(f"mode `{config['mode']}`")
+        if "top_k" in config:
+            parts.append(f"top_k `{config['top_k']}`")
+        if "max_per_document" in config:
+            cap = config["max_per_document"]
+            parts.append(f"max_per_document `{cap if cap is not None else 'none'}`")
+        if "max_tokens" in config:
+            parts.append(f"max_tokens `{config['max_tokens']}`")
+        if parts:
+            lines += [f"Answer configuration: {', '.join(parts)}.", ""]
+        if "compression" in config:
+            lines += [
+                f"Contextual compression: `{'enabled' if config['compression'] else 'disabled'}`.",
+                "",
+            ]
     lines += [
         "Scores are 0 to 2 per dimension. The grounding judge never sees the",
         "reference answer; correctness is graded in a separate reference-only pass.",

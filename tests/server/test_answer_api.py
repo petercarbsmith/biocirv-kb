@@ -145,3 +145,58 @@ async def test_secret_key_never_appears_in_repr(secured_client) -> None:  # type
     request = AnswerRequest(query="q", llm_api_key="super-secret-value")  # type: ignore[arg-type]
     assert "super-secret-value" not in repr(request)
     assert "super-secret-value" not in request.model_dump_json()
+
+
+async def test_answer_synthesis_mode_and_followup_history(client) -> None:  # type: ignore[no-untyped-def]
+    response = await client.post(
+        "/v1/answer",
+        json={
+            "query": "How much of that was baled?",
+            "mode": "synthesis",
+            "max_per_document": 2,
+            "history": [
+                {"role": "user", "content": "Tell me about Colusa Basin rice straw."},
+                {
+                    "role": "assistant",
+                    "content": "Colusa generated 302,000 dry tons [1].",
+                },
+            ],
+            "stream": False,
+            "profile": "interactive",
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "synthesis"
+    assert body["standalone_query"] == "Colusa Basin rice straw availability"
+    assert body["answer"]
+    rewrite_trace = next((t for t in body["traces"] if t["stage"] == "query_rewrite"), None)
+    assert rewrite_trace is not None
+    assert rewrite_trace["status"] == "success"
+    diversify_trace = next((t for t in body["traces"] if t["stage"] == "diversify"), None)
+    assert diversify_trace is not None
+    assert diversify_trace["status"] == "success"
+    # Traces must remain content-free.
+    assert "Colusa" not in json.dumps(body["traces"])
+
+
+async def test_query_max_per_document_emits_diversify_trace_and_zero_disables_cap(client) -> None:  # type: ignore[no-untyped-def]
+    capped = await client.post(
+        "/v1/query",
+        json={"query": "rice straw", "top_k": 5, "max_per_document": 1},
+    )
+    assert capped.status_code == 200
+    capped_body = capped.json()
+    doc_ids = [item["document_id"] for item in capped_body["items"] if item["document_id"]]
+    # When distinct documents cover the query, Pass 1 yields unique docs before backfill.
+    assert any(
+        t["stage"] == "diversify" and t["status"] == "success" for t in capped_body["traces"]
+    )
+    assert len(set(doc_ids)) >= 2
+
+    uncapped = await client.post(
+        "/v1/query",
+        json={"query": "rice straw", "top_k": 5, "max_per_document": 0},
+    )
+    assert uncapped.status_code == 200
+    assert not any(t["stage"] == "diversify" for t in uncapped.json()["traces"])

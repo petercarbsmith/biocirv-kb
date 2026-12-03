@@ -93,6 +93,14 @@ each entry.
 | `compression.enabled` | bool | false | Shipped domain-profile default; change only after paired judged-answer evidence. |
 | `compression.relevance_floor` | float | 0.0 | Drop a model-scored chunk below this relevance score. The default 0.0 summarizes every source and drops none. A v0.3 sweep found groundedness and citation accuracy both fall off their ceiling at 0.15 and above. Raise it only behind a paired judged-answer run that holds. See docs/evaluation.md. |
 | `compression.max_tokens_per_chunk` | int | 160 | Maximum accepted tokens per summary; over-budget output falls back to full text. |
+| `answer` | AnswerTuning | see nested fields | Grounded answer contract and per-mode retrieval defaults. |
+| `answer.mode` | 'strict' \| 'synthesis' | strict | Default answer contract when a request omits mode: strict or synthesis. |
+| `answer.strict` | AnswerModeTuning | see nested fields | Default source budget and per-document cap for strict mode. |
+| `answer.strict.top_k` | int | 8 | Default number of retrieved sources for strict answers. |
+| `answer.strict.max_per_document` | int \| NoneType | unset | Maximum chunks taken from one document in strict mode before overflow backfill (use null in YAML for no cap; requests accept 0 to disable a domain cap). |
+| `answer.synthesis` | AnswerModeTuning | see nested fields | Default source budget and per-document cap for synthesis mode. |
+| `answer.synthesis.top_k` | int | 8 | Default number of retrieved sources for synthesis answers. |
+| `answer.synthesis.max_per_document` | int \| NoneType | unset | Maximum chunks taken from one document in synthesis mode before overflow backfill (use null in YAML for no cap; requests accept 0 to disable a domain cap). |
 
 ## `data/corpus.jsonl`
 

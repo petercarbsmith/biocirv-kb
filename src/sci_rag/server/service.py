@@ -7,14 +7,14 @@ scoping, same citations, same stats.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import aliased
 
 import sci_rag
-from sci_rag.answer import AnswerEngine, AnswerEvent
+from sci_rag.answer import AnswerEngine, AnswerEvent, ConversationTurn
 from sci_rag.config import Settings, get_settings
 from sci_rag.db.engine import get_session_factory
 from sci_rag.db.models import (
@@ -25,6 +25,7 @@ from sci_rag.db.models import (
     KgEntity,
     KgRelationship,
 )
+from sci_rag.domain import AnswerMode
 from sci_rag.retrieve import RetrievalResult, RetrievalScope, Retriever
 from sci_rag.server.errors import ApiError
 
@@ -105,6 +106,7 @@ class RagService:
         include_community: bool | None = None,
         include_hyde: bool | None = None,
         include_rerank: bool | None = None,
+        max_per_document: int | None = None,
     ) -> RetrievalResult:
         return await self.retriever.retrieve(
             query,
@@ -123,6 +125,7 @@ class RagService:
             include_community=include_community,
             include_hyde=include_hyde,
             include_rerank=include_rerank,
+            max_per_document=max_per_document,
         )
 
     def answer_stream(
@@ -130,8 +133,11 @@ class RagService:
         query: str,
         *,
         profile: str = "deep",
-        top_k: int = 8,
-        max_tokens: int = 2048,
+        top_k: int | None = None,
+        mode: AnswerMode | None = None,
+        max_per_document: int | None = None,
+        history: Sequence[ConversationTurn] | None = None,
+        max_tokens: int = 8192,
         license_classes: list[str] | None = None,
         sources: list[str] | None = None,
         year_min: int | None = None,
@@ -146,6 +152,9 @@ class RagService:
             query,
             profile=profile,
             limit=top_k,
+            mode=mode,
+            max_per_document=max_per_document,
+            history=history,
             max_tokens=max_tokens,
             scope=self.scope_from(
                 license_classes,

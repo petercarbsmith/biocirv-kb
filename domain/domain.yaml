@@ -226,3 +226,11 @@ compression:
   enabled: false
   relevance_floor: 0.0
   max_tokens_per_chunk: 160
+answer:
+  mode: synthesis
+  strict:
+    top_k: 8
+    max_per_document: null
+  synthesis:
+    top_k: 12
+    max_per_document: 3

@@ -50,6 +50,7 @@ async def test_tool_inventory_and_schemas(service) -> None:  # type: ignore[no-u
         "year_min",
         "year_max",
         "journals",
+        "max_per_document",
     }
 
     resources = await mcp.list_resources()
