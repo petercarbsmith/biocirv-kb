@@ -1,11 +1,11 @@
 """BioCirV Knowledge Base - Modernized Streamlit Demo Interface.
 
 Features:
-- Streaming grounded answers (POST /v1/answer with SSE) + Auto / Quick / Deep modes
+- Streaming grounded answers (POST /v1/answer with SSE) + Quick / Deep modes
 - Live retrieval provenance traces and license-badged numbered citations
 - Copyright-safe Corpus Browser (GET /v1/documents + server-gated detail previews)
 - Embedded interactive HTML5 canvas Knowledge Graph Explorer (zero external CDNs)
-- DEMO_SAFE_MODE kill switch (env/secret) to disable streaming & KG tab instantaneously
+- DEMO_SAFE_MODE kill switch (env/secret) to disable streaming & KG instantaneously
 
 Deploy to Streamlit Community Cloud pointing at ``app/streamlit_app.py``.
 Set ``BIOCIRV_API_URL`` and ``BIOCIRV_API_KEY`` in Streamlit Cloud secrets
@@ -43,8 +43,20 @@ from api_client import (  # noqa: E402
     translate_error,
 )
 from corpus_browser import render_corpus_browser  # noqa: E402
+from explore_state import (  # noqa: E402
+    MAX_QUERY_CHARS,
+    PRIMARY_VIEW,
+    bug_report_url,
+    consume_pending_prompt,
+    finalize_assistant_message,
+    normalize_prompt,
+    on_theme_question,
+    queue_ask,
+    view_labels,
+)
 from kg_explorer import load_kg_snapshot, render_kg_explorer_html  # noqa: E402
-from styles import APP_CSS, hero_header_html  # noqa: E402
+from landing_content import landing_stats, load_landing_content  # noqa: E402
+from styles import APP_CSS, about_footer_html, hero_header_html  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Page config (must be the first Streamlit call)
@@ -54,7 +66,7 @@ st.set_page_config(
     page_title="BioCirV Knowledge Base",
     page_icon="B",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 st.markdown(APP_CSS, unsafe_allow_html=True)
 
@@ -94,29 +106,9 @@ if not API_URL or not API_KEY:
 
 PROFILE_LABELS = ["Quick", "Deep"]
 PROFILE_MAP = {"Quick": "interactive", "Deep": "deep"}
-
-STARTER_QUESTIONS: list[tuple[str, str]] = [
-    (
-        "Orchard Removals & Rule 4103",
-        "How does whole orchard recycling compare to gasification or pyrolysis for almond "
-        "orchard removals in the San Joaquin Valley under SJVAPCD Rule 4103?",
-    ),
-    (
-        "Almond Shell Composition",
-        "What are the structural carbohydrate, lignin, and ash fractions of almond shells "
-        "and how do they affect biochemical vs. thermochemical conversion?",
-    ),
-    (
-        "CARB LCFS & GREET Modeling",
-        "How do CARB LCFS and 45ZCF-GREET model greenhouse gas emissions and carbon intensity "
-        "for California dairy manure biogas versus woody biomass pathways?",
-    ),
-    (
-        "North San Joaquin Valley Supply",
-        "What are the primary agricultural residue feedstocks and estimated tonnages available "
-        "in the North San Joaquin Valley (Merced, Stanislaus, and San Joaquin counties)?",
-    ),
-]
+_LANDING_CONTENT = load_landing_content()
+THEMES: list[dict[str, Any]] = list(_LANDING_CONTENT.get("themes") or [])
+TOUR_STEPS: list[dict[str, Any]] = list(_LANDING_CONTENT.get("tour") or [])
 
 # ---------------------------------------------------------------------------
 # Cached API & snapshot loaders
@@ -134,8 +126,17 @@ def _cached_documents(api_url: str, api_key: str) -> list[dict[str, Any]]:
 
 
 @st.cache_data(show_spinner=False)
-def _cached_kg_html() -> str:
-    return render_kg_explorer_html(load_kg_snapshot())
+def _cached_snapshot() -> dict[str, Any]:
+    return load_kg_snapshot()
+
+
+@st.cache_data(show_spinner=False)
+def _cached_kg_html(*, suppress_descriptions: bool) -> str:
+    return render_kg_explorer_html(
+        _cached_snapshot(),
+        suppress_descriptions=suppress_descriptions,
+        tour_steps=TOUR_STEPS,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -182,7 +183,8 @@ def _render_trace_expander(
 
 def _render_assistant_extras(message: dict[str, Any]) -> None:
     if message.get("interrupted"):
-        st.warning(INTERRUPTED_WARNING)
+        err_detail = message.get("error_message")
+        st.warning(f"{INTERRUPTED_WARNING} ({err_detail})" if err_detail else INTERRUPTED_WARNING)
     if message.get("degraded"):
         st.warning(DEGRADED_WARNING)
 
@@ -234,28 +236,38 @@ def _execute_query(
             license_classes=license_classes,
         )
 
+        placeholder_msg = finalize_assistant_message(
+            full_text="",
+            profile=api_profile,
+            interrupted=True,
+        )
+        st.session_state.messages.append(placeholder_msg)
+        msg_idx = len(st.session_state.messages) - 1
+
         if DEMO_SAFE_MODE:
             with st.spinner("Searching the knowledge base..."):
                 try:
                     data = call_answer_sync(api_url=API_URL, api_key=API_KEY, payload=payload)
-                    msg: dict[str, Any] = {
-                        "role": "assistant",
-                        "content": data.get("answer") or "",
-                        "citations": data.get("citations") or [],
-                        "degraded": data.get("degraded_stages") or [],
-                        "traces": data.get("traces") or [],
-                        "profile": api_profile,
-                        "model": data.get("model"),
-                        "interrupted": False,
-                    }
+                    msg = finalize_assistant_message(
+                        full_text=data.get("answer") or "",
+                        citations=data.get("citations") or [],
+                        degraded_stages=data.get("degraded_stages") or [],
+                        traces=data.get("traces") or [],
+                        profile=api_profile,
+                        model=data.get("model"),
+                        interrupted=False,
+                    )
                     st.markdown(msg["content"])
                     _render_assistant_extras(msg)
-                    st.session_state.messages.append(msg)
+                    st.session_state.messages[msg_idx] = msg
                 except Exception as exc:
                     err = translate_error(exc)
                     st.error(err)
-                    st.session_state.messages.append(
-                        {"role": "assistant", "content": f"*{err}*", "interrupted": True}
+                    st.session_state.messages[msg_idx] = finalize_assistant_message(
+                        full_text="",
+                        profile=api_profile,
+                        interrupted=True,
+                        error_message=err,
                     )
             return
 
@@ -266,22 +278,29 @@ def _execute_query(
         def _update_status(label: str) -> None:
             status_box.update(label=label, state="running")
 
-        stream_gen = stream_answer_deltas(
-            api_url=API_URL,
-            api_key=API_KEY,
-            payload=payload,
-            result=result,
-            on_status=_update_status,
-        )
-        st.write_stream(stream_gen)
+        def _tracked_stream() -> Any:
+            for chunk in stream_answer_deltas(
+                api_url=API_URL,
+                api_key=API_KEY,
+                payload=payload,
+                result=result,
+                on_status=_update_status,
+            ):
+                st.session_state.messages[msg_idx]["content"] = result.full_text
+                yield chunk
+
+        st.write_stream(_tracked_stream())
 
         if result.interrupted and not result.full_text:
             if not result.retryable:
                 err = result.error_message or "Request failed."
                 status_box.update(label="Request failed", state="error")
                 st.error(err)
-                st.session_state.messages.append(
-                    {"role": "assistant", "content": f"*{err}*", "interrupted": True}
+                st.session_state.messages[msg_idx] = finalize_assistant_message(
+                    full_text="",
+                    profile=api_profile,
+                    interrupted=True,
+                    error_message=err,
                 )
                 return
 
@@ -290,26 +309,28 @@ def _execute_query(
             try:
                 data = call_answer_sync(api_url=API_URL, api_key=API_KEY, payload=payload)
                 status_box.update(label="Answer ready", state="complete")
-                msg = {
-                    "role": "assistant",
-                    "content": data.get("answer") or "",
-                    "citations": data.get("citations") or [],
-                    "degraded": data.get("degraded_stages") or [],
-                    "traces": data.get("traces") or [],
-                    "profile": api_profile,
-                    "model": data.get("model"),
-                    "interrupted": False,
-                }
+                msg = finalize_assistant_message(
+                    full_text=data.get("answer") or "",
+                    citations=data.get("citations") or [],
+                    degraded_stages=data.get("degraded_stages") or [],
+                    traces=data.get("traces") or [],
+                    profile=api_profile,
+                    model=data.get("model"),
+                    interrupted=False,
+                )
                 st.markdown(msg["content"])
                 _render_assistant_extras(msg)
-                st.session_state.messages.append(msg)
+                st.session_state.messages[msg_idx] = msg
                 return
             except Exception as exc:
                 err = translate_error(exc)
                 status_box.update(label="Request failed", state="error")
                 st.error(err)
-                st.session_state.messages.append(
-                    {"role": "assistant", "content": f"*{err}*", "interrupted": True}
+                st.session_state.messages[msg_idx] = finalize_assistant_message(
+                    full_text="",
+                    profile=api_profile,
+                    interrupted=True,
+                    error_message=err,
                 )
                 return
 
@@ -318,18 +339,18 @@ def _execute_query(
         else:
             status_box.update(label="Answer grounded and cited", state="complete")
 
-        msg = {
-            "role": "assistant",
-            "content": result.full_text,
-            "citations": result.citations,
-            "degraded": result.degraded_stages,
-            "traces": result.traces,
-            "profile": result.profile or api_profile,
-            "model": result.model,
-            "interrupted": result.interrupted,
-        }
+        msg = finalize_assistant_message(
+            full_text=result.full_text,
+            citations=result.citations,
+            degraded_stages=result.degraded_stages,
+            traces=result.traces,
+            profile=result.profile or api_profile,
+            model=result.model,
+            interrupted=result.interrupted,
+            error_message=result.error_message,
+        )
         _render_assistant_extras(msg)
-        st.session_state.messages.append(msg)
+        st.session_state.messages[msg_idx] = msg
 
 
 # ---------------------------------------------------------------------------
@@ -340,9 +361,11 @@ if "messages" not in st.session_state:
     st.session_state.messages = []
 if "pending_prompt" not in st.session_state:
     st.session_state.pending_prompt = None
+if "selected_theme" not in st.session_state:
+    st.session_state.selected_theme = None
 
 # ---------------------------------------------------------------------------
-# Sidebar
+# Status fetch & default scope/filter state
 # ---------------------------------------------------------------------------
 
 status_data: dict[str, Any] | None = None
@@ -351,161 +374,237 @@ try:
 except Exception:
     status_data = None
 
-with st.sidebar:
-    st.markdown('<div class="sidebar-brand">BioCirV Knowledge Base</div>', unsafe_allow_html=True)
-    st.caption("Query controls and corpus rights scope")
-
-    if DEMO_SAFE_MODE:
-        st.info("Demo Safe Mode active (synchronous answers, KG tab hidden).")
-
-    st.markdown('<div class="sidebar-section">Retrieval Mode</div>', unsafe_allow_html=True)
-    profile_label: str = st.radio(
-        "Answer mode",
-        options=PROFILE_LABELS,
-        index=1,
-        horizontal=True,
-        label_visibility="collapsed",
-        help=(
-            "**Deep** runs all 5 retrieval layers including the knowledge graph; "
-            "**Quick** uses fast vector + keyword search."
-        ),
-    )
-
-    st.markdown('<div class="sidebar-section">Rights Scope</div>', unsafe_allow_html=True)
-    include_restricted: bool = st.checkbox(
-        "Include institutional (restricted) sources",
-        value=False,
-        help=(
-            "Default queries public agency reports and open-access papers only. "
-            "Enable for internal LBNL / UC Berkeley sessions."
-        ),
-    )
-    if include_restricted:
-        st.markdown(
-            '<div class="scope-pill scope-restricted">Institutional Scope (Internal Only)</div>',
-            unsafe_allow_html=True,
-        )
-        active_licenses = list(ALL_DEMO_LICENSE_CLASSES)
-    else:
-        st.markdown(
-            '<div class="scope-pill scope-open">Public &amp; Open Access Only</div>',
-            unsafe_allow_html=True,
-        )
-        active_licenses = list(OPEN_LICENSE_CLASSES)
-
-    st.markdown('<div class="sidebar-section">Publication Window</div>', unsafe_allow_html=True)
-    y_col1, y_col2 = st.columns(2)
-    with y_col1:
-        year_min_input = st.number_input(
-            "From", min_value=1990, max_value=2030, value=None, step=1, placeholder="Any"
-        )
-    with y_col2:
-        year_max_input = st.number_input(
-            "To", min_value=1990, max_value=2030, value=None, step=1, placeholder="Any"
-        )
-
-    st.divider()
-    if st.button("New conversation", use_container_width=True):
-        st.session_state.messages = []
-        st.rerun()
-
-    with st.expander("About this platform", expanded=False):
-        st.markdown(
-            """
-**BioCirV Knowledge Base** indexes peer-reviewed literature, national-lab protocols,
-and California agency reports on circular bioeconomy and agricultural residue
-valorization in the Central Valley / San Joaquin Valley.
-
-Every answer is grounded in retrieved passages and a domain knowledge graph, with
-numbered citations and explicit rights scoping.
-            """
-        )
+if "profile_label" not in st.session_state:
+    st.session_state.profile_label = "Deep"
+if "include_restricted" not in st.session_state:
+    st.session_state.include_restricted = False
+if "year_min_input" not in st.session_state:
+    st.session_state.year_min_input = None
+if "year_max_input" not in st.session_state:
+    st.session_state.year_max_input = None
 
 # ---------------------------------------------------------------------------
 # Editorial Header & Tabs
 # ---------------------------------------------------------------------------
 
-st.markdown(hero_header_html(status_data), unsafe_allow_html=True)
+snapshot_data = _cached_snapshot() if not DEMO_SAFE_MODE else None
+header_stats = landing_stats(status_data, snapshot_data)
+st.markdown(
+    hero_header_html(
+        stats=header_stats,
+        bug_url=bug_report_url(mode="safe-mode" if DEMO_SAFE_MODE else "standard"),
+    ),
+    unsafe_allow_html=True,
+)
 
-tab_names = ["Ask", "Corpus Browser"]
-if not DEMO_SAFE_MODE:
-    tab_names.append("Knowledge Graph")
+if DEMO_SAFE_MODE:
+    st.info("Demo Safe Mode active (synchronous answers, knowledge graph hidden).")
 
-tabs = st.tabs(tab_names)
+tabs = st.tabs(
+    view_labels(demo_safe=DEMO_SAFE_MODE),
+    key="active_tab",
+    default=PRIMARY_VIEW,
+    on_change="rerun",
+)
 
-# --- Tab 1: Chat ---
+# --- Tab 1: Explore & Ask (single scrolling page) ---
 with tabs[0]:
-    if not st.session_state.messages:
-        st.markdown(
-            '<div class="starter-heading">Suggested Research Questions</div>',
-            unsafe_allow_html=True,
+    with st.form("ask_form", clear_on_submit=True, border=True):
+        typed_prompt = st.text_area(
+            "Ask the knowledge base",
+            height=96,
+            max_chars=MAX_QUERY_CHARS,
+            placeholder=(
+                "e.g. What are the structural carbohydrate, lignin, and ash fractions of almond "
+                "shells, and how do they affect conversion?"
+            ),
         )
-        s_cols = st.columns(2)
-        for idx, (short_label, full_q) in enumerate(STARTER_QUESTIONS):
-            with s_cols[idx % 2]:
-                if st.button(
-                    f"{short_label}\n\n{full_q[:88]}...",
-                    key=f"starter_{idx}",
-                    use_container_width=True,
-                ):
-                    st.session_state.pending_prompt = full_q
-                    st.rerun()
+        form_col1, form_col2 = st.columns([4, 1])
+        with form_col1:
+            _cur_scope = (
+                "Institutional Scope"
+                if st.session_state.include_restricted
+                else "Public & Open Access"
+            )
+            st.caption(f"Mode: **{st.session_state.profile_label}** · Scope: **{_cur_scope}**")
+        with form_col2:
+            submitted = st.form_submit_button("Ask →", type="primary", use_container_width=True)
 
-    for message in st.session_state.messages:
-        with st.chat_message(message["role"]):
-            st.markdown(message["content"])
-            if message["role"] == "assistant":
-                _render_assistant_extras(message)
-
-    typed_prompt: str | None = st.chat_input(
-        "Ask a scientific question about the BioCirV corpus..."
-    )
-    queued_prompt: str | None = st.session_state.pop("pending_prompt", None)
-    active_prompt = typed_prompt or queued_prompt
-
-    if active_prompt:
-        _execute_query(
-            prompt=active_prompt,
-            api_profile=PROFILE_MAP[profile_label],
-            year_min=int(year_min_input) if year_min_input is not None else None,
-            year_max=int(year_max_input) if year_max_input is not None else None,
-            license_classes=active_licenses,
+    ctrl_col1, ctrl_col2, ctrl_col3, ctrl_col4 = st.columns([1.4, 1.8, 1.4, 1.2])
+    with ctrl_col1:
+        profile_label: str = st.radio(
+            "Retrieval mode",
+            options=PROFILE_LABELS,
+            horizontal=True,
+            label_visibility="collapsed",
+            key="profile_label",
+            help=(
+                "**Deep** runs all 5 retrieval layers including the knowledge graph; "
+                "**Quick** uses fast vector + keyword search."
+            ),
         )
-
-# --- Tab 2: Corpus Browser ---
-with tabs[1]:
-    try:
-        docs_catalog = _cached_documents(API_URL, API_KEY)
-    except Exception as exc:
-        st.error(translate_error(exc))
-        docs_catalog = []
-
-    if docs_catalog:
-
-        def _queue_doc_question(q: str) -> None:
-            st.session_state.pending_prompt = q
-            st.toast("Question queued - switch to the Ask tab to view the answer.")
-
-        render_corpus_browser(
-            documents=docs_catalog,
-            api_url=API_URL,
-            api_key=API_KEY,
-            allowed_license_classes=active_licenses,
-            on_ask_document=_queue_doc_question,
+    with ctrl_col2, st.popover("Scope & year filters", use_container_width=True):
+        include_restricted: bool = st.checkbox(
+            "Include institutional (restricted) sources",
+            key="include_restricted",
+            help=(
+                "Default queries public agency reports and open-access papers only. "
+                "Enable for internal LBNL / UC Berkeley sessions."
+            ),
         )
+        y_col1, y_col2 = st.columns(2)
+        with y_col1:
+            year_min_input = st.number_input(
+                "From year",
+                min_value=1990,
+                max_value=2030,
+                step=1,
+                placeholder="Any",
+                key="year_min_input",
+            )
+        with y_col2:
+            year_max_input = st.number_input(
+                "To year",
+                min_value=1990,
+                max_value=2030,
+                step=1,
+                placeholder="Any",
+                key="year_max_input",
+            )
+    with ctrl_col3:
+        if include_restricted:
+            st.markdown(
+                '<div class="scope-pill scope-restricted">Institutional Scope</div>',
+                unsafe_allow_html=True,
+            )
+            active_licenses = list(ALL_DEMO_LICENSE_CLASSES)
+        else:
+            st.markdown(
+                '<div class="scope-pill scope-open">Public &amp; Open Access</div>',
+                unsafe_allow_html=True,
+            )
+            active_licenses = list(OPEN_LICENSE_CLASSES)
+    with ctrl_col4:
+        if st.button("New conversation", use_container_width=True):
+            st.session_state.messages = []
+            st.rerun()
 
-# --- Tab 3: Knowledge Graph Explorer (isolated in @st.fragment) ---
-if not DEMO_SAFE_MODE:
-    with tabs[2]:
+    history_container = st.container()
+    with history_container:
+        for message in st.session_state.messages:
+            with st.chat_message(message["role"]):
+                st.markdown(message["content"])
+                if message["role"] == "assistant":
+                    _render_assistant_extras(message)
+
+        submitted_prompt = normalize_prompt(typed_prompt) if submitted else None
+        active_prompt = submitted_prompt or consume_pending_prompt(st.session_state)
+        if active_prompt:
+            _execute_query(
+                prompt=active_prompt,
+                api_profile=PROFILE_MAP[profile_label],
+                year_min=int(year_min_input) if year_min_input is not None else None,
+                year_max=int(year_max_input) if year_max_input is not None else None,
+                license_classes=active_licenses,
+            )
+
+    st.markdown('<div class="starter-heading">Explore by Theme</div>', unsafe_allow_html=True)
+
+    @st.fragment
+    def _themes_fragment() -> None:
+        if THEMES:
+            t_cols = st.columns(min(len(THEMES), 4))
+            for idx, theme in enumerate(THEMES):
+                tid = str(theme["id"])
+                is_open = st.session_state.selected_theme == tid
+                with t_cols[idx % len(t_cols)]:
+                    if st.button(
+                        str(theme["label"]),
+                        key=f"theme_chip_{tid}",
+                        type="primary" if is_open else "secondary",
+                        use_container_width=True,
+                    ):
+                        st.session_state.selected_theme = None if is_open else tid
+                        st.rerun(scope="fragment")
+
+            active_tid = st.session_state.selected_theme
+            active_theme = next((t for t in THEMES if str(t["id"]) == active_tid), None)
+            if active_theme is not None:
+                with st.container(border=True):
+                    st.markdown(f"**{active_theme['label']}**: {active_theme['blurb']}")
+                    q_cols = st.columns(2)
+                    for q_idx, question in enumerate(active_theme.get("questions") or []):
+                        with q_cols[q_idx % 2]:
+                            if st.button(
+                                str(question),
+                                key=f"theme_q_{active_tid}_{q_idx}",
+                                use_container_width=True,
+                            ):
+                                on_theme_question(st.session_state, str(question))
+                                st.rerun(scope="app")
+
+    _themes_fragment()
+
+    if not DEMO_SAFE_MODE and snapshot_data is not None:
 
         @st.fragment
         def _kg_fragment() -> None:
-            st.caption(
-                "Interactive force-directed view of the top 180 canonical entities, 900 typed "
-                "relationships, and 40 communities. Click any node or filter by community to inspect."
-            )
             st.markdown('<div class="kg-frame">', unsafe_allow_html=True)
-            components.html(_cached_kg_html(), height=690, scrolling=False)
+            components.html(
+                _cached_kg_html(suppress_descriptions=not include_restricted),
+                height=820,
+                scrolling=False,
+            )
             st.markdown("</div>", unsafe_allow_html=True)
 
         _kg_fragment()
+
+        entity_names = [str(n[0]) for n in snapshot_data.get("nodes", [])]
+        if entity_names:
+            ent_col1, ent_col2 = st.columns([4, 1])
+            with ent_col1:
+                picked_entity = st.selectbox(
+                    "Ask about an entity from the graph",
+                    options=entity_names,
+                    index=None,
+                    placeholder="Choose an entity to ask about...",
+                    key="kg_entity_pick",
+                )
+            with ent_col2:
+                st.markdown("<div style='height: 1.7rem;'></div>", unsafe_allow_html=True)
+                st.button(
+                    "Ask about entity →",
+                    use_container_width=True,
+                    disabled=not picked_entity,
+                    on_click=on_theme_question,
+                    args=(
+                        st.session_state,
+                        f"What does the knowledge base say about {picked_entity}?"
+                        if picked_entity
+                        else None,
+                    ),
+                )
+
+    st.markdown(about_footer_html(), unsafe_allow_html=True)
+
+# --- Tab 2: Corpus Browser ---
+with tabs[1]:
+    if tabs[1].open:
+        try:
+            docs_catalog = _cached_documents(API_URL, API_KEY)
+        except Exception as exc:
+            st.error(translate_error(exc))
+            docs_catalog = []
+
+        if docs_catalog:
+
+            def _queue_doc_question(q: str) -> None:
+                queue_ask(st.session_state, q, tab=PRIMARY_VIEW)
+
+            render_corpus_browser(
+                documents=docs_catalog,
+                api_url=API_URL,
+                api_key=API_KEY,
+                allowed_license_classes=active_licenses,
+                on_ask_document=_queue_doc_question,
+            )

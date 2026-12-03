@@ -1,0 +1,150 @@
+"""Framework-free UI state helpers for the BioCirV Explore & Ask app."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, MutableMapping
+from typing import Any
+from urllib.parse import urlencode
+
+MAX_QUERY_CHARS = 2000
+PRIMARY_VIEW = "Explore & Ask"
+CORPUS_VIEW = "Corpus Browser"
+DEFAULT_REPO_URL = "https://github.com/petercarbsmith/biocirv-kb"
+
+
+def view_labels(*, demo_safe: bool = False) -> list[str]:
+    """Return the top-level view labels; both views remain available in safe mode."""
+    _ = demo_safe
+    return [PRIMARY_VIEW, CORPUS_VIEW]
+
+
+def normalize_prompt(prompt: str | None, *, max_chars: int = MAX_QUERY_CHARS) -> str | None:
+    """Trim whitespace and enforce the API's query length limit."""
+    if not prompt:
+        return None
+    cleaned = prompt.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > max_chars:
+        cleaned = cleaned[:max_chars].rstrip()
+    return cleaned or None
+
+
+def queue_ask(
+    state: MutableMapping[str, Any],
+    prompt: str | None,
+    *,
+    tab: str | None = PRIMARY_VIEW,
+    tab_key: str = "active_tab",
+    max_chars: int = MAX_QUERY_CHARS,
+) -> str | None:
+    """Store a normalized prompt and optionally switch the active view key.
+
+    Writes ``tab_key`` before ``pending_prompt`` so a Streamlit widget-instantiation
+    error never leaves an orphaned prompt queued for a later rerun.
+    """
+    cleaned = normalize_prompt(prompt, max_chars=max_chars)
+    if not cleaned:
+        return None
+    if tab is not None:
+        state[tab_key] = tab
+    state["pending_prompt"] = cleaned
+    return cleaned
+
+
+def on_theme_question(
+    state: MutableMapping[str, Any],
+    prompt: str | None,
+    *,
+    max_chars: int = MAX_QUERY_CHARS,
+) -> str | None:
+    """Queue an example question from the Explore view without mutating active_tab."""
+    return queue_ask(state, prompt, tab=None, max_chars=max_chars)
+
+
+def consume_pending_prompt(
+    state: MutableMapping[str, Any],
+    *,
+    max_chars: int = MAX_QUERY_CHARS,
+) -> str | None:
+    """Pop and normalize any queued prompt from state."""
+    raw = state.pop("pending_prompt", None)
+    return normalize_prompt(raw if isinstance(raw, str) else None, max_chars=max_chars)
+
+
+def doc_ask_allowed(doc: Mapping[str, Any], active_licenses: Iterable[str]) -> bool:
+    """Return True only when the document's license class is in the active retrieval scope."""
+    lic = str(doc.get("license_class") or "unknown").strip().lower()
+    allowed = {str(x).strip().lower() for x in active_licenses}
+    return lic in allowed
+
+
+def doc_ask_state(
+    doc: Mapping[str, Any],
+    active_licenses: Iterable[str],
+) -> tuple[bool, str]:
+    """Return ``(allowed, explanation)`` for the Corpus Browser Ask button."""
+    lic = str(doc.get("license_class") or "unknown").strip().lower()
+    if doc_ask_allowed(doc, active_licenses):
+        return True, "Queries the full scoped corpus for this document's findings."
+    if lic == "restricted":
+        return (
+            False,
+            "Disabled under Public & Open Access scope. Enable Institutional Scope under Scope & "
+            "year filters to query restricted documents.",
+        )
+    return (
+        False,
+        f"Disabled because documents with '{lic}' rights are excluded from retrieval.",
+    )
+
+
+def finalize_assistant_message(
+    *,
+    full_text: str,
+    citations: list[dict[str, Any]] | None = None,
+    degraded_stages: list[str] | None = None,
+    traces: list[dict[str, Any]] | None = None,
+    profile: str | None = None,
+    model: str | None = None,
+    interrupted: bool = False,
+    error_message: str | None = None,
+) -> dict[str, Any]:
+    """Build a consistent assistant history entry for completed or interrupted streams."""
+    content = full_text
+    if interrupted and not content:
+        content = (
+            f"*{error_message}*" if error_message else "*Interrupted before any text arrived.*"
+        )
+    return {
+        "role": "assistant",
+        "content": content,
+        "citations": list(citations or []),
+        "degraded": list(degraded_stages or []),
+        "traces": list(traces or []),
+        "profile": profile,
+        "model": model,
+        "interrupted": interrupted,
+        "error_message": error_message,
+    }
+
+
+def bug_report_url(
+    repo_url: str = DEFAULT_REPO_URL,
+    *,
+    mode: str | None = None,
+) -> str:
+    """Build a GitHub new-issue URL with a privacy-safe bug template (no query or doc text)."""
+    env_line = f"BioCirV KB Streamlit Demo ({mode})" if mode else "BioCirV KB Streamlit Demo"
+    body = (
+        "## What happened?\n"
+        "<!-- Describe the unexpected behavior or error message. -->\n\n"
+        "## Expected behavior\n"
+        "<!-- Describe what you expected to happen. -->\n\n"
+        "## Steps to reproduce\n"
+        "1. \n2. \n\n"
+        "## Environment\n"
+        f"- Surface: {env_line}\n"
+    )
+    params = urlencode({"labels": "bug", "title": "[Bug]: ", "body": body})
+    return f"{repo_url.rstrip('/')}/issues/new?{params}"

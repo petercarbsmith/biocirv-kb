@@ -13,33 +13,34 @@ from __future__ import annotations
 import html
 from typing import Any
 
+from explore_state import bug_report_url
+
 APP_CSS = """
 <style>
   /* Tighten page chrome for presentation/demo screens */
   #MainMenu { visibility: hidden; }
   footer { visibility: hidden; }
   header[data-testid="stHeader"] {
-    background: rgba(255, 255, 255, 0.9);
-    backdrop-filter: blur(8px);
-    border-bottom: 1px solid #e9eaeb;
+    background: transparent !important;
+    border-bottom: 0;
   }
   html, body, [class*="css"] {
     font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-    color: #181d27;
+    color: #1c2b22;
+  }
+  [data-testid="stAppViewContainer"], .stApp {
+    background-color: #f6f8f5 !important;
   }
   .block-container {
-    padding-top: 1.4rem !important;
+    padding-top: 1.1rem !important;
     padding-bottom: 2.5rem !important;
-    max-width: 1280px;
+    max-width: 1240px;
   }
 
-  /* Sidebar refinement */
-  section[data-testid="stSidebar"] {
-    background: #fafafa;
-    border-right: 1px solid #e9eaeb;
-  }
-  section[data-testid="stSidebar"] .block-container {
-    padding-top: 1.25rem !important;
+  /* Hide unused sidebar */
+  section[data-testid="stSidebar"],
+  [data-testid="stSidebarCollapsedControl"] {
+    display: none !important;
   }
   .sidebar-brand {
     font-size: 0.74rem;
@@ -78,15 +79,10 @@ APP_CSS = """
     border: 1px solid #f3874466;
   }
 
-  /* Editorial Hero Header (matches biocirv.beamcircular.org) */
+  /* Editorial Hero Header (clean v4 look on off-white #f6f8f5) */
   .biocirv-hero {
-    background:
-      linear-gradient(135deg, #fafafa 0%, #f4f7f9 100%);
-    border: 1px solid #e9eaeb;
-    border-left: 4px solid #3a556a;
-    border-radius: 16px;
-    padding: 1.3rem 1.55rem;
-    margin-bottom: 1.15rem;
+    padding: 0.25rem 0 0.5rem 0;
+    margin-bottom: 0.35rem;
   }
   .biocirv-hero-top {
     display: flex;
@@ -94,7 +90,16 @@ APP_CSS = """
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin-bottom: 0.25rem;
+    margin-bottom: 0.6rem;
+  }
+  .biocirv-brand {
+    font-size: 1.02rem;
+    font-weight: 700;
+    color: #1c2b22;
+    letter-spacing: -0.01em;
+  }
+  .biocirv-brand span {
+    color: #2f6b3a;
   }
   .biocirv-eyebrow {
     font-size: 0.72rem;
@@ -102,6 +107,12 @@ APP_CSS = """
     letter-spacing: 0.09em;
     text-transform: uppercase;
     color: #3f621a;
+  }
+  .biocirv-hero-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
   }
   .biocirv-portal-link {
     font-size: 0.78rem;
@@ -117,51 +128,154 @@ APP_CSS = """
     background: #e8f0f4;
     border-color: #3a556a;
   }
-  .biocirv-title {
-    font-size: 1.75rem;
+  .biocirv-portal-pill.disabled {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #717680;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #f2f4f7;
+    border: 1px dashed #d5d7da;
+    cursor: not-allowed;
+  }
+  .biocirv-about-grid {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: 1rem;
+    margin-top: 1.5rem;
+  }
+  @media (max-width: 900px) {
+    .biocirv-about-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .biocirv-about-card {
+    background: #ffffff;
+    border: 1px solid #e9eaeb;
+    border-radius: 12px;
+    padding: 1rem 1.2rem;
+  }
+  .biocirv-about-card h4 {
+    margin: 0 0 0.45rem 0;
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: #3f621a;
+  }
+  .biocirv-about-card p {
+    margin: 0 0 0.55rem 0;
+    font-size: 0.88rem;
+    color: #414651;
+    line-height: 1.5;
+  }
+  .biocirv-about-card a {
+    color: #3a556a;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .biocirv-about-card a:hover {
+    text-decoration: underline;
+  }
+
+  /* Prominent BioCirV Ask Box */
+  div[data-testid="stForm"] {
+    background: #ffffff;
+    border: 2px solid #2f6b3a !important;
+    border-radius: 16px !important;
+    padding: 0.9rem 1.1rem !important;
+    box-shadow: 0 6px 24px rgba(47, 107, 58, 0.12);
+  }
+  div[data-testid="stForm"] button[kind="primaryFormSubmit"] {
+    background: #2f6b3a !important;
+    border-color: #2f6b3a !important;
+  }
+  div[data-testid="stForm"] textarea {
+    font-size: 1.08rem !important;
+    line-height: 1.45 !important;
+    background: #ffffff !important;
+  }
+
+  /* Colored Theme Pill Chips */
+  [class*="st-key-theme_chip_"] button {
+    border-radius: 999px !important;
+    font-size: 0.85rem !important;
+    font-weight: 600 !important;
+    padding: 0.42rem 0.9rem !important;
+    border-width: 1.5px !important;
+    justify-content: flex-start !important;
+  }
+  [class*="st-key-theme_chip_"] button p::before {
+    content: "";
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    margin-right: 7px;
+    vertical-align: middle;
+  }
+  .st-key-theme_chip_feedstock_supply button p::before { background: #669f2a; }
+  .st-key-theme_chip_ag_logistics button p::before { background: #f38744; }
+  .st-key-theme_chip_biomass_characterization button p::before { background: #16b364; }
+  .st-key-theme_chip_conversion_bioprocessing button p::before { background: #36bffa; }
+  .st-key-theme_chip_tea_lca_systems button p::before { background: #8b5cf6; }
+  .st-key-theme_chip_policy_markets_infra button p::before { background: #ef4444; }
+  .st-key-theme_chip_methods_reference button p::before { background: #14b8a6; }
+
+  .st-key-theme_chip_feedstock_supply button[kind="primary"] { background: #669f2a !important; border-color: #669f2a !important; color: #fff !important; }
+  .st-key-theme_chip_ag_logistics button[kind="primary"] { background: #f38744 !important; border-color: #f38744 !important; color: #fff !important; }
+  .st-key-theme_chip_biomass_characterization button[kind="primary"] { background: #16b364 !important; border-color: #16b364 !important; color: #fff !important; }
+  .st-key-theme_chip_conversion_bioprocessing button[kind="primary"] { background: #36bffa !important; border-color: #36bffa !important; color: #fff !important; }
+  .st-key-theme_chip_tea_lca_systems button[kind="primary"] { background: #8b5cf6 !important; border-color: #8b5cf6 !important; color: #fff !important; }
+  .st-key-theme_chip_policy_markets_infra button[kind="primary"] { background: #ef4444 !important; border-color: #ef4444 !important; color: #fff !important; }
+  .st-key-theme_chip_methods_reference button[kind="primary"] { background: #14b8a6 !important; border-color: #14b8a6 !important; color: #fff !important; }
+  [class*="st-key-theme_chip_"] button[kind="primary"] p::before { background: #ffffff !important; }
+  .biocirv-hero h1.biocirv-title {
+    font-size: 2rem;
     font-weight: 700;
     letter-spacing: -0.025em;
-    color: #181d27;
-    margin: 0 0 0.25rem 0;
-    line-height: 1.2;
+    color: #1c2b22;
+    margin: 0.35rem 0 0.4rem 0;
+    padding: 0;
+    line-height: 1.15;
   }
-  .biocirv-subtitle {
-    font-size: 0.92rem;
-    color: #535862;
+  .biocirv-hero p.biocirv-subtitle {
+    font-size: 0.96rem;
+    color: #5d6f64;
+    max-width: 780px;
     margin: 0 0 0.95rem 0;
   }
   .kpi-strip {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.65rem;
+    gap: 1.75rem;
+    margin-bottom: 0.65rem;
   }
   .kpi-chip {
     display: inline-flex;
-    align-items: baseline;
-    gap: 0.4rem;
-    background: #ffffff;
-    border: 1px solid #e9eaeb;
-    border-radius: 10px;
-    padding: 0.38rem 0.8rem;
-    font-size: 0.8rem;
-    color: #535862;
+    flex-direction: column;
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #5d6f64;
   }
   .kpi-chip strong {
-    font-size: 0.96rem;
+    font-size: 1.45rem;
     font-weight: 700;
-    color: #181d27;
+    color: #1c2b22;
+    line-height: 1.15;
     font-variant-numeric: tabular-nums;
   }
 
   /* Clean Tab Bar */
-  div[data-testid="stTabs"] button[role="tab"] {
+  div[data-testid="stTabs"] [data-testid="stTab"] {
     font-weight: 600;
     font-size: 0.9rem;
     padding: 0.55rem 1rem;
-    color: #535862;
+    color: #5d6f64;
   }
-  div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
-    color: #3a556a;
+  div[data-testid="stTabs"] [data-testid="stTab"][data-selected] {
+    color: #2f6b3a;
   }
 
   /* Starter Prompt & Action Buttons */
@@ -183,19 +297,19 @@ APP_CSS = """
     transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
   }
   div.stButton > button:hover {
-    border-color: #3a556a;
-    background: #f4f7f9;
+    border-color: #2f6b3a;
+    background: #eef5ee;
     color: #181d27;
     box-shadow: 0 2px 8px rgba(58, 85, 106, 0.08);
   }
   div.stButton > button[kind="primary"] {
-    background: #3a556a;
-    border-color: #3a556a;
+    background: #2f6b3a;
+    border-color: #2f6b3a;
     color: #ffffff;
   }
   div.stButton > button[kind="primary"]:hover {
-    background: #2e4254;
-    border-color: #2e4254;
+    background: #26592f;
+    border-color: #26592f;
     color: #ffffff;
   }
 
@@ -267,34 +381,89 @@ def license_pill_html(license_class: str | None) -> str:
     )
 
 
-def hero_header_html(status_data: dict[str, Any] | None) -> str:
-    """Render the editorial top header with live corpus KPI chips."""
+def hero_header_html(
+    status_data: dict[str, Any] | None = None,
+    *,
+    stats: list[tuple[str, int]] | None = None,
+    bug_url: str | None = None,
+) -> str:
+    """Render the editorial top header with live corpus KPI chips and external links."""
+    kpi_items = stats
+    if kpi_items is None and status_data:
+        kpi_items = [
+            (label, int(status_data.get(key) or 0))
+            for key, label in [
+                ("documents", "Documents"),
+                ("chunks", "Indexed Passages"),
+                ("entities", "Knowledge Graph Entities"),
+                ("communities", "Thematic Communities"),
+            ]
+            if int(status_data.get(key) or 0) > 0
+        ]
     kpis = ""
-    if status_data:
-        docs = int(status_data.get("documents") or 0)
-        chunks = int(status_data.get("chunks") or 0)
-        ents = int(status_data.get("entities") or 0)
-        comms = int(status_data.get("communities") or 0)
-        kpis = (
-            '<div class="kpi-strip">'
-            f'<div class="kpi-chip"><strong>{docs:,}</strong> Documents</div>'
-            f'<div class="kpi-chip"><strong>{chunks:,}</strong> Indexed Passages</div>'
-            f'<div class="kpi-chip"><strong>{ents:,}</strong> Knowledge Graph Entities</div>'
-            f'<div class="kpi-chip"><strong>{comms:,}</strong> Thematic Communities</div>'
-            "</div>"
+    if kpi_items:
+        chips = "".join(
+            f'<div class="kpi-chip"><strong>{val:,}</strong> {html.escape(label)}</div>'
+            for label, val in kpi_items
+            if val > 0
         )
+        if chips:
+            kpis = f'<div class="kpi-strip">{chips}</div>'
+    resolved_bug_url = html.escape(bug_url or bug_report_url(), quote=True)
     return (
         '<div class="biocirv-hero">'
         '<div class="biocirv-hero-top">'
-        '<span class="biocirv-eyebrow">BioCirV &middot; BioCircular Valley</span>'
-        '<a class="biocirv-portal-link" href="https://biocirv.beamcircular.org" '
-        'target="_blank" rel="noopener noreferrer">Data Portal &#8599;</a>'
+        '<span class="biocirv-brand">BioCirV <span>Knowledge Base</span></span>'
+        '<div class="biocirv-hero-links">'
+        '<a class="biocirv-portal-link" href="https://calbioscape.org" '
+        'target="_blank" rel="noopener noreferrer">Cal-Bioscape &#8599;</a>'
+        f'<a class="biocirv-portal-link" href="{resolved_bug_url}" '
+        'target="_blank" rel="noopener noreferrer">Report a bug &#8599;</a>'
+        '<span class="biocirv-portal-pill disabled" aria-disabled="true" '
+        'title="The data portal is not public yet">Data Portal &middot; Coming soon</span>'
         "</div>"
-        '<h1 class="biocirv-title">BioCirV Knowledge Base</h1>'
+        "</div>"
+        '<h1 class="biocirv-title">Search and explore California\'s circular bioeconomy.</h1>'
         '<p class="biocirv-subtitle">'
-        "Grounded hybrid retrieval and knowledge-graph synthesis for the San Joaquin Valley "
-        "circular bioeconomy, agricultural residues, conversion pathways, and policy."
+        "A cited, searchable knowledge base of peer-reviewed papers, national-lab protocols, "
+        "and agency and county reports on agricultural residue valorization in the Central "
+        "Valley. Every answer links back to numbered source passages."
         "</p>"
         f"{kpis}"
+        "</div>"
+    )
+
+
+def about_footer_html() -> str:
+    """Render the About BioCirV and Funded by Schmidt Sciences / VIFF footer cards."""
+    return (
+        '<div class="biocirv-about-grid">'
+        '<div class="biocirv-about-card">'
+        "<h4>About the BioCirV Project</h4>"
+        "<p><strong>BioCircular Valley (BioCirV)</strong> is a regional effort to turn "
+        "agricultural residues and food-processing byproducts in California's Northern San "
+        "Joaquin Valley (San Joaquin, Stanislaus, and Merced counties) into biofuels, "
+        "bio-based chemicals, and materials. It is co-led by BEAM Circular, Lawrence "
+        "Berkeley National Laboratory, and UC Berkeley, with academic and industry partners.</p>"
+        "<p>This knowledge base is the literature layer: the papers, protocols, and agency "
+        "reports behind the project's work on feedstock supply, logistics, composition, "
+        "conversion, and policy. "
+        '<a href="https://biocirv.org" target="_blank" rel="noopener noreferrer">'
+        "biocirv.org &#8599;</a> &middot; "
+        '<a href="https://www.youtube.com/watch?v=Da__T61Y8lU" target="_blank" '
+        'rel="noopener noreferrer">Watch project overview video &#8599;</a></p>'
+        "</div>"
+        '<div class="biocirv-about-card">'
+        "<h4>Funded by</h4>"
+        '<p style="font-size:1.05rem;font-weight:700;color:#181d27;margin-bottom:0.35rem;">'
+        "Schmidt Sciences</p>"
+        "<p>BioCirV is part of the <strong>Virtual Institute on Feedstocks of the Future "
+        "(VIFF)</strong>, funded by Schmidt Sciences.</p>"
+        '<p style="margin-bottom:0;">'
+        '<a href="https://www.schmidtsciences.org/viff/" target="_blank" '
+        'rel="noopener noreferrer">VIFF program &#8599;</a> &middot; '
+        '<a href="https://www.schmidtsciences.org" target="_blank" '
+        'rel="noopener noreferrer">schmidtsciences.org &#8599;</a></p>'
+        "</div>"
         "</div>"
     )

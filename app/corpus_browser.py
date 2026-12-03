@@ -19,6 +19,7 @@ from api_client import (
     fetch_document_detail,
     translate_error,
 )
+from explore_state import doc_ask_state
 from styles import license_pill_html
 
 
@@ -185,8 +186,19 @@ def render_corpus_browser(
                 else:
                     st.caption("No external URL recorded")
             with btn_col2:
-                if st.button("Ask about this doc →", use_container_width=True, key="ask_this_doc"):
-                    on_ask_document(f"Summarize the key findings and methods in '{title}'.")
+                can_ask, ask_reason = doc_ask_state(detail, allowed_license_classes)
+                ask_prompt = f"Summarize the key findings and methods in '{title}'."
+                st.button(
+                    "Ask about this doc →",
+                    use_container_width=True,
+                    key="ask_this_doc",
+                    disabled=not can_ask,
+                    on_click=on_ask_document,
+                    args=(ask_prompt,),
+                    help=ask_reason,
+                )
+            if not can_ask:
+                st.caption(ask_reason)
 
             st.divider()
             if detail.get("previews_restricted"):
