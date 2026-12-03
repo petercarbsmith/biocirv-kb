@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from contextlib import contextmanager
 from pathlib import Path
@@ -224,11 +225,14 @@ def test_kg_snapshot_and_html_have_no_external_cdn_scripts() -> None:
 
 def test_hero_header_and_about_footer_links_and_portal_disabled() -> None:
     hero = hero_header_html({"documents": 12, "chunks": 340, "entities": 56, "communities": 7})
-    assert "beamcircular.org" not in hero
+    hero_hrefs = re.findall(r'href="([^"]+)"', hero)
+    assert all("beamcircular.org" not in h for h in hero_hrefs)
     assert 'aria-disabled="true"' in hero
     assert "Coming soon" in hero
-    assert "https://calbioscape.org" in hero
-    assert "https://github.com/petercarbsmith/biocirv-kb/issues/new" in hero
+    assert "https://calbioscape.org" in hero_hrefs
+    assert any(
+        h.startswith("https://github.com/petercarbsmith/biocirv-kb/issues/new?") for h in hero_hrefs
+    )
     assert 'rel="noopener noreferrer"' in hero
 
     assert "kpi-chip" not in hero_header_html(None)
@@ -237,13 +241,13 @@ def test_hero_header_and_about_footer_links_and_portal_disabled() -> None:
     assert "&quot; onmouseover=&quot;" in escaped_hero
 
     footer = about_footer_html()
-    for url in [
+    footer_hrefs = set(re.findall(r'href="([^"]+)"', footer))
+    assert footer_hrefs == {
         "https://biocirv.org",
         "https://www.youtube.com/watch?v=Da__T61Y8lU",
         "https://www.schmidtsciences.org/viff/",
         "https://www.schmidtsciences.org",
-    ]:
-        assert url in footer
+    }
     assert footer.count('rel="noopener noreferrer"') >= 4
 
 
