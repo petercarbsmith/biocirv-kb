@@ -493,6 +493,7 @@ def test_ontology_proposes_a_file_and_keeps_the_tuned_blocks(
     assert [e["name"] for e in raw["entity_types"]] == ["Feedstock", "Region", "Property"]
     assert raw["retrieval"]["weights"] == before.retrieval.weights
     assert raw["retrieval"]["rrf_k"] == before.retrieval.rrf_k
+    assert raw["answer"] == before.answer.model_dump()
 
 
 def test_ontology_apply_writes_in_place(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -542,7 +543,14 @@ def test_the_prompts_command_is_registered() -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["judge_grounding", "judge_correctness", "snippet_compression", "ontology_draft"]
+    "name",
+    [
+        "judge_grounding",
+        "judge_correctness",
+        "snippet_compression",
+        "ontology_draft",
+        "query_rewrite",
+    ],
 )
 def test_the_refused_prompts_are_refused_by_name(
     project: Path, monkeypatch: pytest.MonkeyPatch, name: str

@@ -105,23 +105,25 @@ A grounded, cited answer. Two modes in one endpoint:
 **Streaming (default).** `"stream": true` returns Server-Sent Events:
 
 ```
-event: retrieval_started   data: {"profile": "deep"}
+event: retrieval_started   data: {"profile": "deep", "mode": "strict"}
 event: retrieval_done      data: {"item_count": 8, "degraded_stages": [], "traces": [...]}
 event: compression_done    data: {"enabled": true, "prompt_tokens_before": 1408, "prompt_tokens_after": 462, ...}
-event: generation_started  data: {"model": "gemini-3.6-flash"}
+event: generation_started  data: {"model": "gemini-3.6-flash", "mode": "strict"}
 event: delta               data: {"text": "Given its ash content, ..."}   (repeats)
 event: citations           data: {"citations": [{"index": 1, "title": "...", "cited": true, ...}]}
 event: done                data: {"finish_reason": "stop"}
 ```
 
-`finish_reason` is `stop` for a generated answer, `no_sources` when the allowed scope holds no matching material, `no_relevant_sources` when what was retrieved does not support an answer, and `retrieval_timeout` when evidence stages ran out of budget. The last carries `timed_out_stages`, which distinguishes an unreachable corpus from an empty one.
+`finish_reason` is `stop` for a generated answer, `no_sources` when the allowed scope holds no matching material, `no_relevant_sources` when what was retrieved does not support an answer, `followup_unresolved` when a follow-up rewrite timed out or errored and raw retrieval returned no hits, and `retrieval_timeout` when evidence stages ran out of budget. The last carries `timed_out_stages`, which distinguishes an unreachable corpus from an empty one.
 
 An `error` event (`code`, `message`) replaces the tail on failure.
 
-**JSON.** `"stream": false` returns one body: `answer`, `model`,
+**JSON.** `"stream": false` returns one body: `answer`, `model`, `mode`, optional `standalone_query` (populated when `history` triggered a rewrite),
 `citations` (with a `cited` flag per source), `traces`,
 `degraded_stages`, measured `prompt_tokens_before` and
 `prompt_tokens_after`, plus compression failure and dropped-source counts.
+
+**Answer modes, diversity, and follow-up turns.** Set `mode` to `"strict"` (concise, purely extractive) or `"synthesis"` (cross-source comparisons and transparent unit conversions anchored to numbered citations). Omit `mode`, `top_k`, or `max_per_document` to use the domain profile's per-mode `answer.strict` or `answer.synthesis` defaults; pass `max_per_document: 0` to disable any domain cap explicitly. When active, `Retriever` emits a content-free `diversify` stage trace (also available on `POST /v1/query` and MCP `search_corpus`). Pass `history` (up to 12 prior `user`/`assistant` turns) on REST chat follow-ups to rewrite pronouns into a `standalone_query` under an 8-second timeout before retrieval; raw assistant turns never enter the answer generation prompt, a numeric-token guard rejects rewrites introducing numbers absent from user turns, and `query_rewrite` appears as a content-free stage trace. REST clients that pass `history` are responsible for filtering prior turns to the active request scope (license classes and metadata windows). The default `max_tokens` budget is `8192` so reasoning models have headroom for internal thinking and multi-source synthesis.
 
 Set `include_compression` to `true` or `false` to override the domain's `compression.enabled` setting. Compression scores chunks by relevance and summarizes them before prompt assembly. The shipped demo enables it after the judged-answer gate in [Evaluate your pipeline](evaluation.md). A new domain should run that gate before enabling it.
 
@@ -150,8 +152,8 @@ The eight tools:
 
 | Tool | Use it to |
 |------|-----------|
-| `search_corpus(query, top_k, deep, license_classes, year_min, year_max, journals)` | get ranked evidence chunks to reason over yourself |
-| `answer_question(query, top_k, license_classes)` | get a grounded answer with numbered citations |
+| `search_corpus(query, top_k, deep, license_classes, year_min, year_max, journals, max_per_document)` | get ranked evidence chunks to reason over yourself |
+| `answer_question(query, top_k, mode, max_per_document, license_classes)` | get a grounded answer (`strict` or `synthesis`) with numbered citations |
 | `get_document(document_id)` | inspect a cited source: metadata, license, chunk previews |
 | `get_citations(document_id)` | follow its references and the corpus documents that cite it |
 | `search_entities(name_contains, entity_type, limit)` | find knowledge-graph entities by name |

@@ -211,7 +211,9 @@ $ sci-rag answer [OPTIONS] QUERY
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `--profile` | text | deep | Which retrieval layers run: interactive (vector and keyword, fast), deep (all five), or auto (a router picks per question). |
-| `--limit` | integer | 8 | How many sources to give the model. |
+| `--limit` | integer range | unset | How many sources to give the model. Omit to use the domain profile's setting. |
+| `--mode` | strict \| synthesis | unset | Answer contract: strict (concise and extractive) or synthesis (cross-source comparison and unit math anchored to citations). Omit for the domain setting. |
+| `--max-per-document` | integer range | unset | Maximum chunks taken from a single document (0 disables any domain cap). |
 | `--license` | text | unset | Comma-separated license allowlist (e.g. public,open_commercial). |
 | `--source` | text | unset | Comma-separated source allowlist. |
 | `--year-min` | integer | unset | Earliest publication year to include. |
@@ -614,7 +616,8 @@ $ sci-rag eval retrieval [OPTIONS]
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `--questions` | path | unset | Seed questions JSONL. |
-| `--limit` | integer | 10 | Results retrieved per question. |
+| `--limit` | integer range | 10 | Results retrieved per question. |
+| `--max-per-document` | integer range | unset | Cap chunks per document before overflow backfill (0 disables the cap). |
 | `--ablation` | boolean | false | Also score each retrieval layer switched off in turn, to see what each contributes. |
 | `--condition` | text | unset | Label an established corpus condition (currently: resolved_entities). |
 | `--snapshot` | text | unset | Record this corpus snapshot name in the report. |
@@ -633,7 +636,9 @@ $ sci-rag eval answers [OPTIONS]
 |---|---|---|---|
 | `--questions` | path | unset | Seed questions JSONL. |
 | `--profile` | text | deep | Retrieval profile for answer generation. |
-| `--limit` | integer | 8 | Sources per answer. |
+| `--limit` | integer range | unset | Sources per answer. Omit to use the mode's domain profile setting. |
+| `--mode` | strict \| synthesis | unset | Answer contract to evaluate: strict or synthesis. Omit for the domain setting. |
+| `--max-per-document` | integer range | unset | Cap chunks per document before overflow backfill (0 disables any domain cap). |
 | `--judge-model` | text | unset | Judge model spec, 'model' or 'provider:model'. Overrides SCI_RAG_JUDGE_MODEL. |
 | `--snapshot` | text | unset | Record this corpus snapshot name in the report. |
 | `--compressed` | boolean | false | Summarize each retrieved source before answering, as a separate condition to compare. |

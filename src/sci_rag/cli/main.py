@@ -22,6 +22,7 @@ import asyncio
 import json
 import os
 import re
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,6 +32,12 @@ from rich.table import Table
 
 if TYPE_CHECKING:
     from sci_rag.campaigns.screen import ScreeningReport
+
+
+class AnswerModeOption(StrEnum):
+    strict = "strict"
+    synthesis = "synthesis"
+
 
 app = typer.Typer(
     name="sci-rag",
@@ -659,7 +666,27 @@ def answer(
             "deep (all five), or auto (a router picks per question)."
         ),
     ),
-    limit: int = typer.Option(8, help="How many sources to give the model."),
+    limit: int | None = typer.Option(
+        None,
+        min=1,
+        max=20,
+        help="How many sources to give the model. Omit to use the domain profile's setting.",
+    ),
+    mode: AnswerModeOption | None = typer.Option(
+        None,
+        "--mode",
+        help=(
+            "Answer contract: strict (concise and extractive) or synthesis (cross-source "
+            "comparison and unit math anchored to citations). Omit for the domain setting."
+        ),
+    ),
+    max_per_document: int | None = typer.Option(
+        None,
+        "--max-per-document",
+        min=0,
+        max=20,
+        help="Maximum chunks taken from a single document (0 disables any domain cap).",
+    ),
     license_classes: str | None = typer.Option(
         None, "--license", help="Comma-separated license allowlist (e.g. public,open_commercial)."
     ),
@@ -695,6 +722,9 @@ def answer(
 ) -> None:
     """Answer a question from your documents, with numbered citations. Needs LLM provider credentials."""
     from sci_rag.answer import AnswerEngine
+    from sci_rag.domain import AnswerMode
+
+    typed_mode: AnswerMode | None = mode.value if mode is not None else None
 
     async def run() -> None:
         await _check_db()
@@ -704,6 +734,8 @@ def answer(
             query,
             profile=profile,
             limit=limit,
+            mode=typed_mode,
+            max_per_document=max_per_document,
             scope=_scope(
                 license_classes,
                 sources,
@@ -1001,7 +1033,14 @@ def _print_retrieval_results(results) -> None:  # type: ignore[no-untyped-def]
 @eval_app.command("retrieval")
 def eval_retrieval(
     questions_path: Path | None = typer.Option(None, "--questions", help="Seed questions JSONL."),
-    limit: int = typer.Option(10, help="Results retrieved per question."),
+    limit: int = typer.Option(10, min=1, max=50, help="Results retrieved per question."),
+    max_per_document: int | None = typer.Option(
+        None,
+        "--max-per-document",
+        min=0,
+        max=20,
+        help="Cap chunks per document before overflow backfill (0 disables the cap).",
+    ),
     ablation: bool = typer.Option(
         False,
         "--ablation",
@@ -1067,12 +1106,22 @@ def eval_retrieval(
 
     async def run():  # type: ignore[no-untyped-def]
         retriever = Retriever()
-        results = await run_retrieval_eval(retriever, questions, configs=configs, limit=limit)
+        results = await run_retrieval_eval(
+            retriever,
+            questions,
+            configs=configs,
+            limit=limit,
+            max_per_document=max_per_document,
+        )
         fingerprint = await corpus_fingerprint(get_session_factory())
         return results, fingerprint
 
     results, fingerprint = run_async(run())
     _print_retrieval_results(results)
+    retrieval_config = {
+        "limit": limit,
+        "max_per_document": None if max_per_document in (None, 0) else max_per_document,
+    }
     json_path, md_path = write_report(
         kind="retrieval-condition"
         if condition
@@ -1087,8 +1136,11 @@ def eval_retrieval(
             # The ablation runs graph and HyDE, which call a model, so a
             # retrieval number depends on inputs the corpus counts do not name.
             provenance=provenance_block(get_settings()),
+            config=retrieval_config,
         ),
-        markdown=retrieval_markdown(results, fingerprint, questions=questions),
+        markdown=retrieval_markdown(
+            results, fingerprint, questions=questions, config=retrieval_config
+        ),
     )
     console.print(f"Report written to [bold]{md_path}[/bold] (and {json_path.name}).")
 
@@ -1097,7 +1149,24 @@ def eval_retrieval(
 def eval_answers(
     questions_path: Path | None = typer.Option(None, "--questions", help="Seed questions JSONL."),
     profile: str = typer.Option("deep", help="Retrieval profile for answer generation."),
-    limit: int = typer.Option(8, help="Sources per answer."),
+    limit: int | None = typer.Option(
+        None,
+        min=1,
+        max=20,
+        help="Sources per answer. Omit to use the mode's domain profile setting.",
+    ),
+    mode: AnswerModeOption | None = typer.Option(
+        None,
+        "--mode",
+        help="Answer contract to evaluate: strict or synthesis. Omit for the domain setting.",
+    ),
+    max_per_document: int | None = typer.Option(
+        None,
+        "--max-per-document",
+        min=0,
+        max=20,
+        help="Cap chunks per document before overflow backfill (0 disables any domain cap).",
+    ),
     judge_model: str | None = typer.Option(
         None,
         help="Judge model spec, 'model' or 'provider:model'. Overrides SCI_RAG_JUDGE_MODEL.",
@@ -1117,8 +1186,10 @@ def eval_answers(
     reference answer, then scores correctness against it in a separate pass.
     """
     from sci_rag.answer import AnswerEngine
+    from sci_rag.answer.generator import DEFAULT_ANSWER_MAX_TOKENS
     from sci_rag.config import get_settings
     from sci_rag.db import get_session_factory
+    from sci_rag.domain import AnswerMode
     from sci_rag.evals import run_answer_eval
     from sci_rag.evals.report import (
         answers_markdown,
@@ -1131,9 +1202,20 @@ def eval_answers(
 
     questions = _load_questions(questions_path)
     settings = get_settings()
+    typed_mode: AnswerMode | None = mode.value if mode is not None else None
 
     async def run():  # type: ignore[no-untyped-def]
         engine = AnswerEngine(settings=settings)
+        resolved_mode, resolved_top_k, resolved_cap = engine.resolve_params(
+            mode=typed_mode, limit=limit, max_per_document=max_per_document
+        )
+        eval_config = {
+            "mode": resolved_mode,
+            "top_k": resolved_top_k,
+            "max_per_document": resolved_cap,
+            "max_tokens": DEFAULT_ANSWER_MAX_TOKENS,
+            "compression": compressed,
+        }
         judge = get_llm(settings, role="judge", model=judge_model)
         records = await run_answer_eval(
             engine,
@@ -1141,6 +1223,8 @@ def eval_answers(
             questions,
             profile=profile,
             limit=limit,
+            mode=typed_mode,
+            max_per_document=max_per_document,
             include_compression=compressed,
         )
         fingerprint = await corpus_fingerprint(get_session_factory())
@@ -1150,9 +1234,9 @@ def eval_answers(
             "answer": str(settings.model_spec_for("answer")),
             "judge": judge.describe(),
         }
-        return records, fingerprint, models
+        return records, fingerprint, models, eval_config
 
-    records, fingerprint, models = run_async(run())
+    records, fingerprint, models, eval_config = run_async(run())
     from sci_rag.evals import summarize_answer_records
 
     summary = summarize_answer_records(records)
@@ -1169,14 +1253,14 @@ def eval_answers(
             fingerprint,
             snapshot=snapshot,
             models=models,
-            config={"compression": compressed},
+            config=eval_config,
             provenance=provenance_block(get_settings()),
         ),
         markdown=answers_markdown(
             records,
             fingerprint,
             models=models,
-            config={"compression": compressed},
+            config=eval_config,
         ),
     )
     console.print(f"Report written to [bold]{md_path}[/bold] (and {json_path.name}).")

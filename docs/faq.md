@@ -219,6 +219,17 @@ The answer prompt requires numbered citations, preserves source numbers and unit
 the retrieved evidence does not answer the question. Real evaluation sets keep at least one
 `unanswerable` question so this behavior is measured.
 
+### When should I use `strict` versus `synthesis` answer mode?
+
+Use `strict` (the schema default) for concise, purely extractive summaries and automated fact
+verification. Use `synthesis` when readers need cross-source comparisons or exact unit conversions
+anchored to numbered citations; every empirical figure, physical factor, and causal link still
+requires a cited source, and uncovered sub-questions are listed under Evidence gaps. Budgets are
+configured per mode under `answer.strict` and `answer.synthesis` so `strict` requests never inherit
+a wider `synthesis` pool, and passing `max_per_document=0` disables any domain cap. Grade both
+modes against the same unchanged blind grounding rubric with `sci-rag eval answers --mode`. [ADR
+0012](adr/0012-grounded-synthesis-answer-mode.md) documents the boundary and reversal conditions.
+
 ## Rights and evidence
 
 ### Can I use this on papers I hold but may not redistribute?

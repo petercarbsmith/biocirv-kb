@@ -77,6 +77,7 @@ async def query(
         include_community=body.include_community,
         include_hyde=body.include_hyde,
         include_rerank=body.include_rerank,
+        max_per_document=body.max_per_document,
     )
     items, traces = result_to_models(result, include_content=body.include_content)
     return QueryResponse(

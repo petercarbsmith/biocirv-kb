@@ -47,6 +47,7 @@ class ReportDiff:
     label_a: str
     label_b: str
     configs: list[ConfigDiff] = field(default_factory=list)
+    config_warnings: list[str] = field(default_factory=list)
 
 
 def load_report(path: Path) -> dict[str, Any]:
@@ -131,6 +132,28 @@ def _diff_config(name: str, records_a: list[dict], records_b: list[dict]) -> Con
     )
 
 
+_ANSWER_CONFIG_KEYS = ("mode", "top_k", "max_per_document", "max_tokens", "compression")
+_RETRIEVAL_CONFIG_KEYS = ("limit", "max_per_document")
+
+
+def _config_warnings(a: dict[str, Any], b: dict[str, Any], keys: tuple[str, ...]) -> list[str]:
+    """Flag run-configuration differences so callers never confuse them with model variance."""
+    raw_a = a.get("config")
+    raw_b = b.get("config")
+    cfg_a: dict[str, Any] = raw_a if isinstance(raw_a, dict) else {}
+    cfg_b: dict[str, Any] = raw_b if isinstance(raw_b, dict) else {}
+    diffs: list[str] = []
+    for key in keys:
+        in_a, in_b = key in cfg_a, key in cfg_b
+        if not in_a and not in_b:
+            continue
+        val_a = cfg_a.get(key, "<unrecorded>")
+        val_b = cfg_b.get(key, "<unrecorded>")
+        if val_a != val_b:
+            diffs.append(f"{key}: A={val_a!r} vs B={val_b!r}")
+    return diffs
+
+
 def _diff_answers(a: dict[str, Any], b: dict[str, Any]) -> ReportDiff:
     """Answers mode: paired deltas on judge dimensions over common questions."""
 
@@ -174,7 +197,13 @@ def _diff_answers(a: dict[str, Any], b: dict[str, Any]) -> ReportDiff:
             comparison = paired_bootstrap_test([p[0] for p in pairs], [p[1] for p in pairs])
             metric_deltas[dim] = comparison.as_dict()
     config = ConfigDiff(name="answers", common_n=len(common), metric_deltas=metric_deltas)
-    return ReportDiff(kind="answers", label_a=_label(a), label_b=_label(b), configs=[config])
+    return ReportDiff(
+        kind="answers",
+        label_a=_label(a),
+        label_b=_label(b),
+        configs=[config],
+        config_warnings=_config_warnings(a, b, _ANSWER_CONFIG_KEYS),
+    )
 
 
 def diff_reports(a: dict[str, Any], b: dict[str, Any], *, config: str | None = None) -> ReportDiff:
@@ -202,7 +231,13 @@ def diff_reports(a: dict[str, Any], b: dict[str, Any], *, config: str | None = N
     diffs = [
         _diff_config(name, configs_a[name]["records"], configs_b[name]["records"]) for name in names
     ]
-    return ReportDiff(kind=str(kind_a), label_a=_label(a), label_b=_label(b), configs=diffs)
+    return ReportDiff(
+        kind=str(kind_a),
+        label_a=_label(a),
+        label_b=_label(b),
+        configs=diffs,
+        config_warnings=_config_warnings(a, b, _RETRIEVAL_CONFIG_KEYS),
+    )
 
 
 _ARROWS = {
@@ -223,6 +258,15 @@ def diff_markdown(diff: ReportDiff) -> str:
         "Deltas are B minus A over the questions common to both runs;",
         "p is a paired-bootstrap two-sided tail probability.",
     ]
+    if diff.config_warnings:
+        label = "answer" if diff.kind == "answers" else "retrieval"
+        lines += [
+            "",
+            f"Warning: {label} configuration differs between A and B ("
+            + "; ".join(diff.config_warnings)
+            + "). Verify whether the configuration change is intentional before attributing "
+            "deltas to prompt, retrieval, or model quality.",
+        ]
     for config in diff.configs:
         lines += ["", f"## {config.name} (paired n={config.common_n})", ""]
         if config.metric_deltas:

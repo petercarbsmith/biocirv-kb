@@ -15,6 +15,7 @@ import structlog
 
 from sci_rag.answer import AnswerEngine
 from sci_rag.answer.generator import format_sources
+from sci_rag.domain import AnswerMode
 from sci_rag.evals.judge import (
     CorrectnessGrade,
     GroundingGrade,
@@ -32,6 +33,7 @@ log = structlog.get_logger(__name__)
 class AnswerEvalRecord:
     question_id: str
     tags: list[str]
+    mode: AnswerMode = "strict"
     answer_text: str = ""
     source_count: int = 0
     cited_count: int = 0
@@ -51,19 +53,26 @@ async def run_answer_eval(
     questions: list[SeedQuestion],
     *,
     profile: str = "deep",
-    limit: int = 8,
+    limit: int | None = None,
+    mode: AnswerMode | None = None,
+    max_per_document: int | None = None,
     scope: RetrievalScope | None = None,
     include_compression: bool | None = None,
 ) -> list[AnswerEvalRecord]:
+    effective_mode, _, _ = engine.resolve_params(
+        mode=mode, limit=limit, max_per_document=max_per_document
+    )
     records: list[AnswerEvalRecord] = []
     for question in questions:
-        record = AnswerEvalRecord(question_id=question.id, tags=question.tags)
+        record = AnswerEvalRecord(question_id=question.id, tags=question.tags, mode=effective_mode)
         records.append(record)
         try:
             result = await engine.answer(
                 question.question,
                 profile=profile,
                 limit=limit,
+                mode=mode,
+                max_per_document=max_per_document,
                 scope=scope,
                 include_compression=include_compression,
             )
@@ -71,6 +80,7 @@ async def run_answer_eval(
             record.error = f"answer failed: {type(exc).__name__}: {exc}"
             log.warning("answer_eval_generation_failed", question=question.id)
             continue
+        record.mode = result.mode
         record.answer_text = result.text
         record.source_count = len(result.sources)
         record.cited_count = len(result.cited_sources)

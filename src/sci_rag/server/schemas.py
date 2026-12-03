@@ -30,6 +30,15 @@ class QueryRequest(BaseModel):
     include_rerank: bool | None = Field(
         None, description="Override the post-fusion reranker (off unless the domain enables it)."
     )
+    max_per_document: int | None = Field(
+        None,
+        ge=0,
+        le=20,
+        description=(
+            "Maximum chunks taken from any single document before overflow backfill; "
+            "0 or omit applies no per-document cap."
+        ),
+    )
     license_classes: list[str] | None = Field(
         None,
         description="Allowlist of license classes; omit for all. An empty list returns nothing.",
@@ -104,11 +113,46 @@ class QueryResponse(BaseModel):
     )
 
 
+class ConversationTurnModel(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
 class AnswerRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=2000)
-    top_k: int = Field(8, ge=1, le=20, description="Sources given to the model.")
+    top_k: int | None = Field(
+        None,
+        ge=1,
+        le=20,
+        description="Sources given to the model; omit to use the domain's answer.top_k default.",
+    )
     profile: Literal["interactive", "deep"] = "deep"
-    max_tokens: int = Field(2048, ge=64, le=8192)
+    mode: Literal["strict", "synthesis"] | None = Field(
+        None,
+        description=(
+            "Answer contract: 'strict' keeps answers tightly extractive; 'synthesis' allows "
+            "cross-source comparisons and unit math anchored to citations. Omit for the domain "
+            "default."
+        ),
+    )
+    max_per_document: int | None = Field(
+        None,
+        ge=0,
+        le=20,
+        description=(
+            "Maximum chunks taken from any single document before overflow backfill. "
+            "Pass 0 to disable a domain cap; omit for the mode's domain default."
+        ),
+    )
+    history: list[ConversationTurnModel] | None = Field(
+        None,
+        max_length=12,
+        description=(
+            "Optional prior conversation turns used only to rewrite follow-up references into "
+            "a standalone search query; never passed to answer generation."
+        ),
+    )
+    max_tokens: int = Field(8192, ge=64, le=8192)
     stream: bool = Field(True, description="true = Server-Sent Events; false = one JSON response.")
     include_compression: bool | None = Field(
         None,
@@ -163,6 +207,8 @@ class AnswerResponse(BaseModel):
     request_id: str
     answer: str
     model: str
+    mode: Literal["strict", "synthesis"]
+    standalone_query: str | None = None
     citations: list[CitationModel]
     traces: list[StageTraceModel]
     degraded_stages: list[str] = Field(default_factory=list)

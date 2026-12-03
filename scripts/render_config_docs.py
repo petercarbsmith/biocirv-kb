@@ -82,6 +82,20 @@ DOMAIN_DESCRIPTIONS = {
     "compression.enabled": (
         "Shipped domain-profile default; change only after paired judged-answer evidence."
     ),
+    "answer": "Grounded answer contract and per-mode retrieval defaults.",
+    "answer.mode": "Default answer contract when a request omits mode: strict or synthesis.",
+    "answer.strict": "Default source budget and per-document cap for strict mode.",
+    "answer.strict.top_k": "Default number of retrieved sources for strict answers.",
+    "answer.strict.max_per_document": (
+        "Maximum chunks taken from one document in strict mode before overflow backfill "
+        "(use null in YAML for no cap; requests accept 0 to disable a domain cap)."
+    ),
+    "answer.synthesis": "Default source budget and per-document cap for synthesis mode.",
+    "answer.synthesis.top_k": "Default number of retrieved sources for synthesis answers.",
+    "answer.synthesis.max_per_document": (
+        "Maximum chunks taken from one document in synthesis mode before overflow backfill "
+        "(use null in YAML for no cap; requests accept 0 to disable a domain cap)."
+    ),
 }
 
 
