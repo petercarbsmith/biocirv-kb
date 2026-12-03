@@ -15,12 +15,28 @@ from api_client import citation_url
 from styles import license_pill_html
 
 # Matches one or more adjacent bracketed numeric citations such as [1], [1][3],
-# or [1, 3], while ignoring Markdown link definitions like [1](https://...).
-_CITATION_CLUSTER_RE = re.compile(r"(?:\[\d+(?:\s*,\s*\d+)*\])+(?!\()")
+# or [1, 3], while ignoring Markdown links [1](https://...) and reference
+# definitions [1]: https://...
+_CITATION_CLUSTER_RE = re.compile(r"(?:\[\d+(?:\s*,\s*\d+)*\])+(?!\(|:)")
+_SINGLE_BRACKET_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 _SINGLE_NUM_RE = re.compile(r"\d+")
 _FENCE_SPLIT_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
+_BLOCKQUOTE_RESTORE_RE = re.compile(r"(?m)^([ \t]*)&gt;(?=[ \t])")
 
+_EXCERPT_ALLOWED_LICENSES = frozenset(
+    {"public", "open_commercial", "open_noncommercial", "aggregate"}
+)
 _RESTRICTED_LICENSES = frozenset({"restricted", "unknown"})
+
+
+def _is_excerpt_allowed(license_class: str | None) -> bool:
+    return (license_class or "").strip().lower() in _EXCERPT_ALLOWED_LICENSES
+
+
+def _escape_markdown_html(text: str) -> str:
+    """Escape raw HTML in LLM output while preserving Markdown blockquotes."""
+    escaped = html.escape(text, quote=False)
+    return _BLOCKQUOTE_RESTORE_RE.sub(r"\1>", escaped)
 
 
 @dataclass
@@ -134,7 +150,16 @@ def condense_citations(
 
     for orig_idx, raw in indexed_raw:
         key = _doc_key(raw, orig_idx)
+        lic = str(raw.get("license_class") or "unknown")
         is_cited = (orig_idx in appeared_set) or (raw.get("cited") is True)
+        # Defense-in-depth rights gate: never retain verbatim excerpts for
+        # non-open licenses even if an upstream server sends them.
+        raw_excerpt = raw.get("excerpt")
+        safe_excerpt = (
+            (_clean_single_line(raw_excerpt) or None)
+            if _is_excerpt_allowed(lic) and isinstance(raw_excerpt, str)
+            else None
+        )
         passage = CitationPassage(
             original_index=orig_idx,
             kind=str(raw.get("kind") or "chunk"),
@@ -144,11 +169,7 @@ def condense_citations(
                 if isinstance(raw.get("section_path"), str) and raw.get("section_path").strip()
                 else None
             ),
-            excerpt=(
-                _clean_single_line(raw.get("excerpt")) or None
-                if isinstance(raw.get("excerpt"), str)
-                else None
-            ),
+            excerpt=safe_excerpt,
             cited=is_cited,
         )
         if key not in groups_by_key:
@@ -157,7 +178,7 @@ def condense_citations(
                 doc_key=key,
                 title=str(raw.get("title") or "Untitled"),
                 citation_text=_extract_citation_text(raw),
-                license_class=str(raw.get("license_class") or "unknown"),
+                license_class=lic,
                 url=citation_url(raw),
                 document_id=(
                     raw.get("document_id") if isinstance(raw.get("document_id"), str) else None
@@ -229,6 +250,12 @@ def _tooltip_snippet(
     if len(sections) > 2:
         section_label += f" (+{len(sections) - 2})"
 
+    if not _is_excerpt_allowed(group.license_class):
+        return (
+            section_label,
+            "Passage excerpt withheld for restricted source. Click to view citation details.",
+        )
+
     excerpts = [p.excerpt for p in passages if p.excerpt]
     if excerpts:
         body = excerpts[0]
@@ -241,12 +268,6 @@ def _tooltip_snippet(
             body += f" (+{len(excerpts) - 1} more passage{'s' if len(excerpts) > 2 else ''})"
         return section_label, body
 
-    lic = group.license_class.strip().lower()
-    if lic in _RESTRICTED_LICENSES:
-        return (
-            section_label,
-            "Passage excerpt withheld for restricted source. Click to view citation details.",
-        )
     if group.citation_text and group.citation_text != group.title:
         return section_label, group.citation_text
     return section_label, "Click to view full source details in the Sources panel."
@@ -287,29 +308,48 @@ def format_answer_with_tooltips(
 ) -> str:
     """Replace inline ``[n]`` markers with condensed superscript hover pills.
 
-    Adjacent citations that resolve to the same document (for example ``[1][3]``
-    when both chunks belong to document 1) collapse into a single superscript
-    pill whose hover tooltip combines the passage context from both chunks.
-    Fenced code blocks are left untouched.
+    Raw HTML in the answer body is escaped before inserting the trusted
+    superscript spans so the output is safe to render via
+    ``st.markdown(..., unsafe_allow_html=True)``. Adjacent citations that
+    resolve to the same document (for example ``[1][3]`` when both chunks
+    belong to document 1) collapse into a single superscript pill whose hover
+    tooltip combines the passage context from both chunks. Fenced code blocks
+    and inline code spans are left untouched.
     """
-    if not answer_text or not condensed.by_original_index:
+    if not answer_text:
         return answer_text
 
     def _replace_cluster(match: re.Match[str]) -> str:
         raw_cluster = match.group(0)
-        nums = [int(m.group(0)) for m in _SINGLE_NUM_RE.finditer(raw_cluster)]
+        # Preserve literal numeric arrays like [12, 18, 24] when any bracket
+        # group contains numbers outside the known citation index set.
+        bracket_groups = list(_SINGLE_BRACKET_RE.finditer(raw_cluster))
+        resolved_nums: list[int] = []
+        unknown_tokens: list[str] = []
+
+        for grp_match in bracket_groups:
+            group_nums = [int(m.group(0)) for m in _SINGLE_NUM_RE.finditer(grp_match.group(1))]
+            if all(
+                (
+                    n in condensed.by_original_index
+                    and condensed.by_original_index[n][0].display_index > 0
+                )
+                for n in group_nums
+            ):
+                resolved_nums.extend(group_nums)
+            else:
+                unknown_tokens.append(grp_match.group(0))
+
+        if not resolved_nums:
+            return raw_cluster
+
         # Preserve document order within this cluster while merging duplicate docs.
         doc_order: list[int] = []
         doc_groups: dict[int, DocumentCitationGroup] = {}
         doc_passages: dict[int, list[CitationPassage]] = {}
-        unknown_tokens: list[str] = []
 
-        for orig_idx in nums:
-            resolved = condensed.by_original_index.get(orig_idx)
-            if resolved is None or resolved[0].display_index <= 0:
-                unknown_tokens.append(f"[{orig_idx}]")
-                continue
-            grp, passage = resolved
+        for orig_idx in resolved_nums:
+            grp, passage = condensed.by_original_index[orig_idx]
             d_idx = grp.display_index
             if d_idx not in doc_groups:
                 doc_order.append(d_idx)
@@ -317,9 +357,6 @@ def format_answer_with_tooltips(
                 doc_passages[d_idx] = [passage]
             else:
                 doc_passages[d_idx].append(passage)
-
-        if not doc_order:
-            return raw_cluster
 
         pills = [
             _render_superscript_pill(
@@ -333,7 +370,10 @@ def format_answer_with_tooltips(
 
     parts = _FENCE_SPLIT_RE.split(answer_text)
     for i in range(0, len(parts), 2):
-        parts[i] = _CITATION_CLUSTER_RE.sub(_replace_cluster, parts[i])
+        escaped = _escape_markdown_html(parts[i])
+        if condensed.by_original_index:
+            escaped = _CITATION_CLUSTER_RE.sub(_replace_cluster, escaped)
+        parts[i] = escaped
     return "".join(parts)
 
 
@@ -343,15 +383,15 @@ def _render_passage_block(passage: CitationPassage, *, open_by_default: bool, li
         or ("Knowledge graph summary" if passage.kind == "community" else "Supporting passage")
     )
     open_attr = " open" if open_by_default else ""
-    if passage.excerpt:
-        body_html = f'<div class="ev-excerpt">&ldquo;{html.escape(passage.excerpt)}&rdquo;</div>'
-    elif lic.strip().lower() in _RESTRICTED_LICENSES:
+    if not _is_excerpt_allowed(lic):
         body_html = (
             '<div class="ev-excerpt ev-excerpt-muted">'
             "Passage excerpt withheld for institutional/restricted source. "
             "Use the official link above to inspect the full publication."
             "</div>"
         )
+    elif passage.excerpt:
+        body_html = f'<div class="ev-excerpt">&ldquo;{html.escape(passage.excerpt)}&rdquo;</div>'
     else:
         body_html = (
             '<div class="ev-excerpt ev-excerpt-muted">'

@@ -30,6 +30,7 @@ LICENSE_BADGES: dict[str, tuple[str, str]] = {
     "public": ("Public Domain / Agency", "#10b981"),
     "open_commercial": ("Open Access (CC BY)", "#22c55e"),
     "open_noncommercial": ("Open Access (NC)", "#06b6d4"),
+    "aggregate": ("Knowledge Graph Summary", "#3a556a"),
     "restricted": ("Institutional / Restricted", "#f59e0b"),
     "unknown": ("Rights Unverified", "#94a3b8"),
 }

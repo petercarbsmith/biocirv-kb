@@ -655,12 +655,71 @@ def test_citation_tooltips_xss_escaping_and_single_line_html() -> None:
             "cited": True,
         }
     ]
-    condensed = condense_citations("Claim [1].", evil_cits)
-    rendered = format_answer_with_tooltips("Claim [1].", condensed, message_key='m"0')
+    answer = (
+        "Injected <img src=x onerror=alert(1)> and <script>steal()</script> [1].\n"
+        "> Quoted synthesis line [1]\n"
+        "Array [1, 99] and [12, 18, 24] kg/ha.\n"
+        "[1]: https://example.org/ref"
+    )
+    condensed = condense_citations(answer, evil_cits)
+    rendered = format_answer_with_tooltips(answer, condensed, message_key='m"0')
     assert "<script>" not in rendered
     assert "<img" not in rendered
     assert "<b>bold</b>" not in rendered
-    assert "\n" not in rendered
+    assert "&lt;img src=x onerror=alert(1)&gt;" in rendered
+    assert "&lt;script&gt;steal()&lt;/script&gt;" in rendered
+    # Markdown blockquote preserved, numeric arrays and reference links untouched.
+    assert "\n> Quoted synthesis line " in rendered
+    assert "Array [1, 99] and [12, 18, 24] kg/ha." in rendered
+    assert "[1]: https://example.org/ref" in rendered
+    # Every injected tooltip span stays single-line.
+    for span in re.findall(r'<span class="cit-ref">.*?</span></span>', rendered, flags=re.DOTALL):
+        assert "\n" not in span
+
+
+def test_client_rights_gate_strips_restricted_and_unknown_excerpts_and_labels_aggregate() -> None:
+    citations = [
+        {
+            "index": 1,
+            "kind": "chunk",
+            "title": "Paywalled Source",
+            "license_class": "restricted",
+            "document_id": "doc-r",
+            "excerpt": "SECRET PAYWALLED TEXT THAT MUST NEVER RENDER",
+            "cited": True,
+        },
+        {
+            "index": 2,
+            "kind": "chunk",
+            "title": "Unverified Source",
+            "license_class": "unknown",
+            "document_id": "doc-u",
+            "excerpt": "UNVERIFIED TEXT THAT MUST NEVER RENDER",
+            "cited": True,
+        },
+        {
+            "index": 3,
+            "kind": "community",
+            "title": "Knowledge graph overview: Almond Shells",
+            "license_class": "aggregate",
+            "document_id": None,
+            "excerpt": "Synthesized community overview.",
+            "cited": True,
+        },
+    ]
+    condensed = condense_citations("Claim [1][2][3].", citations)
+    assert condensed.cited_groups[0].passages[0].excerpt is None
+    assert condensed.cited_groups[1].passages[0].excerpt is None
+    assert condensed.cited_groups[2].passages[0].excerpt == "Synthesized community overview."
+
+    rendered = format_answer_with_tooltips("Claim [1][2][3].", condensed, message_key="m2")
+    rail = render_evidence_rail_html(condensed, message_key="m2")
+    for forbidden in ("SECRET PAYWALLED TEXT", "UNVERIFIED TEXT"):
+        assert forbidden not in rendered
+        assert forbidden not in rail
+    card3 = rail.split('id="src-m2-3"')[1]
+    assert "Knowledge Graph Summary" in card3
+    assert "Rights Unverified" not in card3
 
 
 def test_render_citation_line_accepts_backend_citation_and_section_path() -> None:
@@ -682,6 +741,7 @@ def test_custom_plant_avatars_and_theme_typography() -> None:
     user_svg = (APP_DIR / "assets" / "avatar_user.svg").read_text(encoding="utf-8")
     assert "<svg" in assistant_svg and "#2f6b3a" in assistant_svg and "#669f2a" in assistant_svg
     assert "<svg" in user_svg and "#3a556a" in user_svg
-    assert '[data-testid="stChatMessageContent"]' in APP_CSS
+    assert '[data-testid="stChatMessageContent"] p' in APP_CSS
+    assert '[class*="css"]' not in APP_CSS
     assert ".cit-tooltip" in APP_CSS
     assert ".ev-rail" in APP_CSS

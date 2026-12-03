@@ -26,24 +26,28 @@ APP_CSS = """
   }
   html,
   body,
-  [class*="css"],
   [data-testid="stAppViewContainer"],
-  [data-testid="stMarkdownContainer"],
-  [data-testid="stChatMessage"],
-  [data-testid="stChatMessageContent"],
-  [data-testid="stStatusWidget"],
-  [data-testid="stExpander"],
-  .stMarkdown,
   .stMarkdown p,
   .stMarkdown li,
   .stMarkdown h1,
   .stMarkdown h2,
   .stMarkdown h3,
   .stMarkdown h4,
-  button,
+  .stMarkdown td,
+  .stMarkdown th,
+  [data-testid="stChatMessageContent"] p,
+  [data-testid="stChatMessageContent"] li,
+  [data-testid="stChatMessageContent"] h1,
+  [data-testid="stChatMessageContent"] h2,
+  [data-testid="stChatMessageContent"] h3,
+  [data-testid="stChatMessageContent"] h4,
+  [data-testid="stStatusWidget"] p,
+  [data-testid="stExpander"] summary p,
+  button p,
+  label,
   input,
   textarea {
-    font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     color: #1c2b22;
   }
   code, pre, .stMarkdown code {
@@ -405,10 +409,10 @@ APP_CSS = """
     opacity: 0;
     pointer-events: none;
     position: absolute;
-    left: 50%;
+    left: 0;
     bottom: calc(100% + 9px);
-    transform: translateX(-50%) translateY(4px);
-    width: min(330px, 76vw);
+    transform: translateY(4px);
+    width: min(320px, 72vw);
     background: #1c2b22;
     color: #f4f7f5;
     border: 1px solid #35503f;
@@ -425,8 +429,7 @@ APP_CSS = """
     content: "";
     position: absolute;
     top: 100%;
-    left: 50%;
-    transform: translateX(-50%);
+    left: 10px;
     border-width: 6px 6px 0 6px;
     border-style: solid;
     border-color: #1c2b22 transparent transparent transparent;
@@ -435,7 +438,7 @@ APP_CSS = """
   .cit-ref:focus-within .cit-tooltip {
     visibility: visible;
     opacity: 1;
-    transform: translateX(-50%) translateY(0);
+    transform: translateY(0);
   }
   .cit-tip-head {
     display: block;
@@ -682,6 +685,7 @@ _LICENSE_PILL_STYLES: dict[str, tuple[str, str, str, str]] = {
     "public": ("Public / Agency", "#f5fbee", "#3f621a", "#669f2a"),
     "open_commercial": ("Open Access (CC BY)", "#edfcf2", "#087443", "#16b364"),
     "open_noncommercial": ("Open Access (NC)", "#f0f9ff", "#026aa2", "#36bffa"),
+    "aggregate": ("Knowledge Graph Summary", "#f0f5f8", "#3a556a", "#3a556a"),
     "restricted": ("Institutional / Restricted", "#fef6ee", "#b93815", "#f38744"),
     "unknown": ("Rights Unverified", "#f5f5f5", "#535862", "#d5d7da"),
 }
