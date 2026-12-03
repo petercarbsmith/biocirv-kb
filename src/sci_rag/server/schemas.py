@@ -201,6 +201,9 @@ class CitationModel(BaseModel):
     chunk_id: str | None
     section_path: str | None
     cited: bool
+    excerpt: str | None = None
+    doi: str | None = None
+    source_ref: str | None = None
 
 
 class AnswerResponse(BaseModel):

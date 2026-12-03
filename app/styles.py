@@ -24,9 +24,34 @@ APP_CSS = """
     background: transparent !important;
     border-bottom: 0;
   }
-  html, body, [class*="css"] {
-    font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  html,
+  body,
+  [data-testid="stAppViewContainer"],
+  .stMarkdown p,
+  .stMarkdown li,
+  .stMarkdown h1,
+  .stMarkdown h2,
+  .stMarkdown h3,
+  .stMarkdown h4,
+  .stMarkdown td,
+  .stMarkdown th,
+  [data-testid="stChatMessageContent"] p,
+  [data-testid="stChatMessageContent"] li,
+  [data-testid="stChatMessageContent"] h1,
+  [data-testid="stChatMessageContent"] h2,
+  [data-testid="stChatMessageContent"] h3,
+  [data-testid="stChatMessageContent"] h4,
+  [data-testid="stStatusWidget"] p,
+  [data-testid="stExpander"] summary p,
+  button p,
+  label,
+  input,
+  textarea {
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     color: #1c2b22;
+  }
+  code, pre, .stMarkdown code {
+    font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace !important;
   }
   [data-testid="stAppViewContainer"], .stApp {
     background-color: #f6f8f5 !important;
@@ -316,10 +341,306 @@ APP_CSS = """
   /* Chat Message Surfaces */
   div[data-testid="stChatMessage"] {
     background: #ffffff;
-    border: 1px solid #e9eaeb;
+    border: 1px solid #e4eae5;
     border-radius: 14px;
     padding: 0.95rem 1.15rem;
     margin-bottom: 0.75rem;
+    box-shadow: 0 1px 3px rgba(28, 43, 34, 0.04);
+    overflow: visible !important;
+  }
+  div[data-testid="stChatMessage"] > div,
+  div[data-testid="stChatMessageContent"],
+  div[data-testid="stChatMessageContent"] [data-testid="stMarkdownContainer"] {
+    overflow: visible !important;
+  }
+  div[data-testid="stChatMessageContent"] p,
+  div[data-testid="stChatMessageContent"] li {
+    font-size: 0.95rem;
+    line-height: 1.62;
+    color: #1c2b22;
+  }
+  div[data-testid="stChatMessageContent"] h2,
+  div[data-testid="stChatMessageContent"] h3,
+  div[data-testid="stChatMessageContent"] h4 {
+    color: #1c2b22;
+    letter-spacing: -0.015em;
+    margin-top: 0.9rem;
+    margin-bottom: 0.35rem;
+  }
+  div[data-testid="stChatMessageAvatarCustom"] img {
+    border-radius: 10px !important;
+  }
+
+  /* Inline Superscript Citations & CSS Hover Tooltips */
+  .cit-ref {
+    position: relative;
+    display: inline-block;
+    vertical-align: baseline;
+    margin: 0 1px;
+  }
+  .cit-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.15rem;
+    height: 1.15rem;
+    padding: 0 0.28rem;
+    border-radius: 999px;
+    background: #eef5ee;
+    color: #2f6b3a !important;
+    border: 1px solid #b9d7bc;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1;
+    text-decoration: none !important;
+    vertical-align: super;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  }
+  .cit-ref:hover .cit-badge,
+  .cit-badge:focus-visible {
+    background: #2f6b3a;
+    color: #ffffff !important;
+    border-color: #2f6b3a;
+    outline: none;
+  }
+  .cit-tooltip {
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 9px);
+    transform: translateY(4px);
+    width: min(320px, 72vw);
+    background: #1c2b22;
+    color: #f4f7f5;
+    border: 1px solid #35503f;
+    border-radius: 10px;
+    padding: 0.6rem 0.72rem;
+    box-shadow: 0 10px 28px rgba(16, 26, 20, 0.26);
+    z-index: 9999;
+    text-align: left;
+    font-weight: 400;
+    line-height: 1.42;
+    transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+  }
+  .cit-tooltip::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: 10px;
+    border-width: 6px 6px 0 6px;
+    border-style: solid;
+    border-color: #1c2b22 transparent transparent transparent;
+  }
+  .cit-ref:hover .cit-tooltip,
+  .cit-ref:focus-within .cit-tooltip {
+    visibility: visible;
+    opacity: 1;
+    transform: translateY(0);
+  }
+  .cit-tip-head {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #ffffff;
+    margin-bottom: 0.22rem;
+  }
+  .cit-tip-num {
+    color: #9be06a;
+    font-weight: 700;
+    margin-right: 3px;
+  }
+  .cit-tip-sec {
+    display: block;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: #b7d3be;
+    margin-bottom: 0.25rem;
+  }
+  .cit-tip-body {
+    display: block;
+    font-size: 0.74rem;
+    color: #e4ece6;
+    font-style: normal;
+  }
+
+  /* Side-by-Side Sources & Evidence Rail */
+  .ev-rail {
+    background: #ffffff;
+    border: 1px solid #e4eae5;
+    border-radius: 14px;
+    padding: 0.85rem 0.95rem;
+    margin-bottom: 0.75rem;
+    box-shadow: 0 1px 3px rgba(28, 43, 34, 0.04);
+  }
+  .ev-rail-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 0.55rem;
+    margin-bottom: 0.65rem;
+    border-bottom: 1px solid #e9eee9;
+  }
+  .ev-rail-title {
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #2f6b3a;
+  }
+  .ev-rail-count {
+    font-size: 0.74rem;
+    color: #5d6f64;
+    font-variant-numeric: tabular-nums;
+  }
+  .ev-card {
+    background: #fafcfa;
+    border: 1px solid #e6ece7;
+    border-radius: 10px;
+    padding: 0.65rem 0.75rem;
+    margin-bottom: 0.55rem;
+    scroll-margin-top: 1.5rem;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+  }
+  .ev-card:last-child {
+    margin-bottom: 0;
+  }
+  .ev-card:target {
+    border-color: #2f6b3a;
+    background: #f3faf3;
+    box-shadow: 0 0 0 3px rgba(47, 107, 58, 0.14);
+  }
+  .ev-card-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.48rem;
+    margin-bottom: 0.28rem;
+  }
+  .ev-num {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.35rem;
+    height: 1.35rem;
+    padding: 0 0.32rem;
+    border-radius: 999px;
+    background: #2f6b3a;
+    color: #ffffff;
+    font-size: 0.72rem;
+    font-weight: 700;
+    margin-top: 1px;
+  }
+  .ev-title {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: #1c2b22;
+    line-height: 1.35;
+  }
+  .ev-bib {
+    font-size: 0.75rem;
+    color: #4a5a50;
+    line-height: 1.4;
+    margin: 0.18rem 0 0.35rem 1.82rem;
+  }
+  .ev-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    margin: 0.22rem 0 0.42rem 1.82rem;
+  }
+  .ev-link {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #3a556a !important;
+    text-decoration: none;
+  }
+  .ev-link:hover {
+    text-decoration: underline;
+    color: #2f6b3a !important;
+  }
+  .ev-passages {
+    margin-left: 1.82rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.32rem;
+  }
+  .ev-passage {
+    background: #ffffff;
+    border: 1px solid #e4eae5;
+    border-radius: 8px;
+    padding: 0.35rem 0.55rem;
+  }
+  .ev-passage summary {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #3a556a;
+    cursor: pointer;
+    list-style: none;
+  }
+  .ev-passage summary::-webkit-details-marker {
+    display: none;
+  }
+  .ev-passage summary::before {
+    content: "▸ ";
+    color: #669f2a;
+    font-size: 0.72rem;
+  }
+  .ev-passage[open] summary::before {
+    content: "▾ ";
+  }
+  .ev-excerpt {
+    font-size: 0.76rem;
+    line-height: 1.48;
+    color: #2f3d35;
+    margin-top: 0.32rem;
+    padding-top: 0.3rem;
+    border-top: 1px solid #eef2ee;
+  }
+  .ev-excerpt-muted {
+    color: #66756b;
+    font-style: italic;
+  }
+  .ev-uncited {
+    margin-top: 0.65rem;
+    padding-top: 0.5rem;
+    border-top: 1px dashed #dce4dd;
+  }
+  .ev-uncited summary {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #5d6f64;
+    cursor: pointer;
+  }
+  .ev-uncited-list {
+    margin-top: 0.45rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  .ev-uncited-item {
+    padding: 0.42rem 0.55rem;
+    border-radius: 8px;
+    background: #f8faf8;
+    border: 1px solid #e9eee9;
+  }
+  .ev-uncited-title {
+    font-size: 0.77rem;
+    font-weight: 500;
+    color: #394840;
+    margin-bottom: 0.22rem;
+  }
+  .ev-uncited-item .ev-meta {
+    margin: 0;
+  }
+  .ev-rail-placeholder {
+    font-size: 0.78rem;
+    color: #5d6f64;
+    padding: 0.4rem 0;
   }
 
   /* License & Trace Pills */
@@ -364,6 +685,7 @@ _LICENSE_PILL_STYLES: dict[str, tuple[str, str, str, str]] = {
     "public": ("Public / Agency", "#f5fbee", "#3f621a", "#669f2a"),
     "open_commercial": ("Open Access (CC BY)", "#edfcf2", "#087443", "#16b364"),
     "open_noncommercial": ("Open Access (NC)", "#f0f9ff", "#026aa2", "#36bffa"),
+    "aggregate": ("Knowledge Graph Summary", "#f0f5f8", "#3a556a", "#3a556a"),
     "restricted": ("Institutional / Restricted", "#fef6ee", "#b93815", "#f38744"),
     "unknown": ("Rights Unverified", "#f5f5f5", "#535862", "#d5d7da"),
 }

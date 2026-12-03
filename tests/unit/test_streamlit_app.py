@@ -27,6 +27,11 @@ from api_client import (  # noqa: E402
     stream_answer_deltas,
     trace_hit_count,
 )
+from citations_ui import (  # noqa: E402
+    condense_citations,
+    format_answer_with_tooltips,
+    render_evidence_rail_html,
+)
 from explore_state import (  # noqa: E402
     MAX_QUERY_CHARS,
     PRIMARY_VIEW,
@@ -42,7 +47,7 @@ from explore_state import (  # noqa: E402
 )
 from kg_explorer import load_kg_snapshot, render_kg_explorer_html  # noqa: E402
 from landing_content import landing_stats, load_landing_content  # noqa: E402
-from styles import about_footer_html, hero_header_html  # noqa: E402
+from styles import APP_CSS, about_footer_html, hero_header_html  # noqa: E402
 
 
 def test_parse_sse_lines_handles_events_and_comments() -> None:
@@ -540,3 +545,203 @@ def test_build_history_payload_filters_interrupted_scope_and_bounds_turns() -> N
     assert finalized["mode"] == "synthesis"
     assert finalized["standalone_query"] == "almond shell lignin"
     assert finalized["scope"] == open_scope
+
+
+def test_condense_citations_tooltips_and_evidence_rail() -> None:
+    citations = [
+        {
+            "index": 1,
+            "kind": "chunk",
+            "title": "California Biomass Atlas",
+            "citation": "CEC (2024). California Biomass Atlas.",
+            "license_class": "public",
+            "document_id": "doc-atlas",
+            "chunk_id": "c1",
+            "section_path": "Section 2 > Almond Residues",
+            "excerpt": "Almond shells yield roughly 0.48 dry tons per acre.",
+            "doi": "10.1000/atlas.1",
+            "cited": True,
+        },
+        {
+            "index": 2,
+            "kind": "chunk",
+            "title": "Paywalled Pyrolysis Study",
+            "citation": "Doe et al. (2025). Paywalled Pyrolysis Study.",
+            "license_class": "restricted",
+            "document_id": "doc-pyro",
+            "chunk_id": "c2",
+            "section_path": "Results > Biochar Yield",
+            "excerpt": None,
+            "doi": "10.1000/pyro.2",
+            "cited": True,
+        },
+        {
+            "index": 3,
+            "kind": "chunk",
+            "title": "California Biomass Atlas",
+            "citation": "CEC (2024). California Biomass Atlas.",
+            "license_class": "public",
+            "document_id": "doc-atlas",
+            "chunk_id": "c3",
+            "section_path": "Section 5 > Transport Costs",
+            "excerpt": "Hauling distance averages 32 km in the San Joaquin Valley.",
+            "doi": "10.1000/atlas.1",
+            "cited": True,
+        },
+        {
+            "index": 4,
+            "kind": "chunk",
+            "title": "Uncited Background Report",
+            "license_class": "open_commercial",
+            "document_id": "doc-bg",
+            "chunk_id": "c4",
+            "excerpt": "Not directly cited in the final answer.",
+            "cited": False,
+        },
+    ]
+    answer = (
+        "Pyrolysis studies report higher char yields [2]. "
+        "Almond shells yield 0.48 dry tons/acre [1] and travel 32 km [3], "
+        "combining both atlas passages [1][3]. Keep code `[1]` and unknown [99].\n"
+        "```\nraw [1] inside code fence\n```"
+    )
+
+    condensed = condense_citations(answer, citations)
+    # Ordered by first appearance: doc-pyro -> 1, doc-atlas -> 2.
+    assert [g.document_id for g in condensed.cited_groups] == ["doc-pyro", "doc-atlas"]
+    assert [g.display_index for g in condensed.cited_groups] == [1, 2]
+    assert len(condensed.cited_groups[1].cited_passages) == 2
+    assert [g.document_id for g in condensed.uncited_groups] == ["doc-bg"]
+
+    rendered = format_answer_with_tooltips(answer, condensed, message_key="m1")
+    # [2] -> superscript 1 (restricted notice); [1] and [3] -> superscript 2 with distinct chunk excerpts.
+    assert 'href="#src-m1-1"' in rendered
+    assert 'href="#src-m1-2"' in rendered
+    assert "Almond shells yield roughly 0.48 dry tons per acre." in rendered
+    assert "Hauling distance averages 32 km in the San Joaquin Valley." in rendered
+    assert "withheld for restricted source" in rendered
+    # Adjacent [1][3] from the same doc collapses to a single pill, not two consecutive pills.
+    combined_part = rendered.split("combining both atlas passages ")[1].split(". Keep code")[0]
+    assert combined_part.count('class="cit-badge"') == 1
+    assert "(+1 more passage)" in combined_part
+    # Inline code `[1]`, unknown [99], and fenced code block remain untouched.
+    assert "Keep code `[1]`" in rendered
+    assert "[99]" in rendered
+    assert "raw [1] inside code fence" in rendered
+
+    # Evidence rail groups doc-atlas once with both passages and tucks uncited doc away.
+    rail = render_evidence_rail_html(condensed, message_key="m1")
+    assert 'id="src-m1-1"' in rail
+    assert 'id="src-m1-2"' in rail
+    assert "2 cited sources" in rail
+    assert "3 passages" in rail
+    assert "Section 2 &gt; Almond Residues" in rail
+    assert "Section 5 &gt; Transport Costs" in rail
+    assert "https://doi.org/10.1000/atlas.1" in rail
+    assert "Additional retrieved context (1)" in rail
+    assert "Uncited Background Report" in rail
+
+
+def test_citation_tooltips_xss_escaping_and_single_line_html() -> None:
+    evil_cits = [
+        {
+            "index": 1,
+            "kind": "chunk",
+            "title": 'Bad <script>alert(1)</script> "Title"',
+            "license_class": "public",
+            "document_id": "doc-x",
+            "section_path": "Sec <img onerror=x>",
+            "excerpt": "Line one\n\nLine two <b>bold</b>",
+            "cited": True,
+        }
+    ]
+    answer = (
+        "Injected <img src=x onerror=alert(1)> and <script>steal()</script> [1].\n"
+        "> Quoted synthesis line [1]\n"
+        "Array [1, 99] and [12, 18, 24] kg/ha.\n"
+        "[1]: https://example.org/ref"
+    )
+    condensed = condense_citations(answer, evil_cits)
+    rendered = format_answer_with_tooltips(answer, condensed, message_key='m"0')
+    assert "<script>" not in rendered
+    assert "<img" not in rendered
+    assert "<b>bold</b>" not in rendered
+    assert "&lt;img src=x onerror=alert(1)&gt;" in rendered
+    assert "&lt;script&gt;steal()&lt;/script&gt;" in rendered
+    # Markdown blockquote preserved, numeric arrays and reference links untouched.
+    assert "\n> Quoted synthesis line " in rendered
+    assert "Array [1, 99] and [12, 18, 24] kg/ha." in rendered
+    assert "[1]: https://example.org/ref" in rendered
+    # Every injected tooltip span stays single-line.
+    for span in re.findall(r'<span class="cit-ref">.*?</span></span>', rendered, flags=re.DOTALL):
+        assert "\n" not in span
+
+
+def test_client_rights_gate_strips_restricted_and_unknown_excerpts_and_labels_aggregate() -> None:
+    citations = [
+        {
+            "index": 1,
+            "kind": "chunk",
+            "title": "Paywalled Source",
+            "license_class": "restricted",
+            "document_id": "doc-r",
+            "excerpt": "SECRET PAYWALLED TEXT THAT MUST NEVER RENDER",
+            "cited": True,
+        },
+        {
+            "index": 2,
+            "kind": "chunk",
+            "title": "Unverified Source",
+            "license_class": "unknown",
+            "document_id": "doc-u",
+            "excerpt": "UNVERIFIED TEXT THAT MUST NEVER RENDER",
+            "cited": True,
+        },
+        {
+            "index": 3,
+            "kind": "community",
+            "title": "Knowledge graph overview: Almond Shells",
+            "license_class": "aggregate",
+            "document_id": None,
+            "excerpt": "Synthesized community overview.",
+            "cited": True,
+        },
+    ]
+    condensed = condense_citations("Claim [1][2][3].", citations)
+    assert condensed.cited_groups[0].passages[0].excerpt is None
+    assert condensed.cited_groups[1].passages[0].excerpt is None
+    assert condensed.cited_groups[2].passages[0].excerpt == "Synthesized community overview."
+
+    rendered = format_answer_with_tooltips("Claim [1][2][3].", condensed, message_key="m2")
+    rail = render_evidence_rail_html(condensed, message_key="m2")
+    for forbidden in ("SECRET PAYWALLED TEXT", "UNVERIFIED TEXT"):
+        assert forbidden not in rendered
+        assert forbidden not in rail
+    card3 = rail.split('id="src-m2-3"')[1]
+    assert "Knowledge Graph Summary" in card3
+    assert "Rights Unverified" not in card3
+
+
+def test_render_citation_line_accepts_backend_citation_and_section_path() -> None:
+    line = render_citation_line(
+        1,
+        {
+            "title": "Fallback Title",
+            "citation": "Smith (2024). Full Citation.",
+            "section_path": "Methods > Sampling",
+            "license_class": "public",
+        },
+    )
+    assert "Smith (2024). Full Citation." in line
+    assert "`Methods > Sampling`" in line
+
+
+def test_custom_plant_avatars_and_theme_typography() -> None:
+    assistant_svg = (APP_DIR / "assets" / "avatar_assistant.svg").read_text(encoding="utf-8")
+    user_svg = (APP_DIR / "assets" / "avatar_user.svg").read_text(encoding="utf-8")
+    assert "<svg" in assistant_svg and "#2f6b3a" in assistant_svg and "#669f2a" in assistant_svg
+    assert "<svg" in user_svg and "#3a556a" in user_svg
+    assert '[data-testid="stChatMessageContent"] p' in APP_CSS
+    assert '[class*="css"]' not in APP_CSS
+    assert ".cit-tooltip" in APP_CSS
+    assert ".ev-rail" in APP_CSS
