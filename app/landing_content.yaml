@@ -1,0 +1,92 @@
+themes:
+  - id: feedstock_supply
+    label: Feedstock supply
+    color: "#669f2a"
+    blurb: Where agricultural residues come from, seasonal availability, and county-level supply.
+    questions:
+      - What are the primary agricultural residue feedstocks and estimated tonnages available in the North San Joaquin Valley (Merced, Stanislaus, and San Joaquin counties)?
+      - How does orchard removal timing affect almond woody biomass availability in the Central Valley?
+  - id: ag_logistics
+    label: Ag logistics
+    color: "#f38744"
+    blurb: Harvest, collection, hauling, storage, and the cost of moving biomass.
+    questions:
+      - What are typical collection, handling, and transport costs for orchard prunings and removals in the San Joaquin Valley?
+      - How do storage losses and moisture changes differ between wet and dry agricultural residues?
+  - id: biomass_characterization
+    label: Feedstock composition
+    color: "#16b364"
+    blurb: Carbohydrates, lignin, ash, moisture, and elemental makeup of residues.
+    questions:
+      - What are the structural carbohydrate, lignin, and ash fractions of almond shells and how do they affect biochemical vs. thermochemical conversion?
+      - How do ash and chlorine content vary between almond hulls, almond shells, and orchard woody residues?
+  - id: conversion_bioprocessing
+    label: Conversion & bioprocessing
+    color: "#36bffa"
+    blurb: Pretreatment, hydrolysis, fermentation, and thermochemical conversion routes.
+    questions:
+      - How does pretreatment severity affect sugar release from almond hulls and woody biomass?
+      - How does gasification compare to pyrolysis for almond orchard removals?
+  - id: tea_lca_systems
+    label: Techno-economics & LCA
+    color: "#8b5cf6"
+    blurb: Cost models, lifecycle emissions accounting, and system-level comparisons.
+    questions:
+      - How do CARB LCFS and 45ZCF-GREET model greenhouse gas emissions and carbon intensity for dairy manure biogas versus woody biomass pathways?
+      - What drives minimum selling price in biomass-to-fuel techno-economic models?
+  - id: policy_markets_infra
+    label: Policy, markets & infrastructure
+    color: "#ef4444"
+    blurb: Air-quality rules, incentives, byproduct markets, and regional facilities.
+    questions:
+      - How does whole orchard recycling compare to gasification or pyrolysis for almond orchard removals under SJVAPCD Rule 4103?
+      - What secondary markets and incentives exist for almond hulls, shells, and biochar in California?
+  - id: methods_reference
+    label: Methods & reference
+    color: "#14b8a6"
+    blurb: Standard analytical protocols and laboratory reference guides.
+    questions:
+      - What is the standard protocol for proximate and compositional analysis of biomass?
+      - How is X-ray fluorescence used to measure inorganic ash elements in biomass?
+
+tour:
+  - step_label: "1 · Composition"
+    title: Almond feedstock composition
+    target_entity: lignin
+    theme_id: biomass_characterization
+    summary: Start with what the material is made of. Almond shells and hulls vary in structural carbohydrates, lignin, and ash, which shapes every downstream option.
+    question: What are the structural carbohydrate, lignin, and ash fractions of almond shells and hulls?
+  - step_label: "2 · Valley logistics"
+    title: Handling & transport in the Valley
+    target_entity: San Joaquin Valley
+    theme_id: ag_logistics
+    summary: Moving bulky residues from orchards and hullers to conversion facilities depends on seasonal timing, moisture, and hauling distances.
+    question: What are the logistics and handling costs for orchard residues in the San Joaquin Valley?
+  - step_label: "3 · Conversion"
+    title: Thermochemical & bioprocessing tech
+    target_entity: pyrolysis
+    theme_id: conversion_bioprocessing
+    summary: Conversion routes (from pyrolysis and gasification to pretreatment and fermentation) turn residues into fuels, biochar, and chemicals.
+    question: How do pyrolysis, gasification, and pretreatment compare for almond residues?
+  - step_label: "4 · Carbon & value"
+    title: LCA & techno-economic modeling
+    target_entity: GREET
+    theme_id: tea_lca_systems
+    summary: Models like GREET and 45ZCF-GREET quantify lifecycle greenhouse gas reductions and what makes a pathway economically viable.
+    question: How does 45ZCF-GREET model carbon intensity for biomass conversion pathways?
+  - step_label: "5 · Policy & incentives"
+    title: CARB LCFS & air-quality policy
+    target_entity: CARB LCFS
+    theme_id: policy_markets_infra
+    summary: CARB LCFS credits and air-quality rules like SJVAPCD Rule 4103 create the policy incentives that reward low-carbon conversion.
+    question: What CARB LCFS incentives or Rule 4103 credits apply to converted almond residues?
+
+starter_questions:
+  - label: Orchard Removals & Rule 4103
+    question: How does whole orchard recycling compare to gasification or pyrolysis for almond orchard removals in the San Joaquin Valley under SJVAPCD Rule 4103?
+  - label: Almond Shell Composition
+    question: What are the structural carbohydrate, lignin, and ash fractions of almond shells and how do they affect biochemical vs. thermochemical conversion?
+  - label: CARB LCFS & GREET Modeling
+    question: How do CARB LCFS and 45ZCF-GREET model greenhouse gas emissions and carbon intensity for California dairy manure biogas versus woody biomass pathways?
+  - label: North San Joaquin Valley Supply
+    question: What are the primary agricultural residue feedstocks and estimated tonnages available in the North San Joaquin Valley (Merced, Stanislaus, and San Joaquin counties)?

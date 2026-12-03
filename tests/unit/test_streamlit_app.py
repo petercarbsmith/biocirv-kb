@@ -1,18 +1,23 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import httpx
+import pytest
 
 APP_DIR = Path(__file__).resolve().parents[2] / "app"
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 from api_client import (  # noqa: E402
+    ALL_DEMO_LICENSE_CLASSES,
+    OPEN_LICENSE_CLASSES,
     StreamResult,
     build_answer_payload,
     citation_url,
@@ -21,7 +26,22 @@ from api_client import (  # noqa: E402
     stream_answer_deltas,
     trace_hit_count,
 )
+from explore_state import (  # noqa: E402
+    MAX_QUERY_CHARS,
+    PRIMARY_VIEW,
+    bug_report_url,
+    consume_pending_prompt,
+    doc_ask_allowed,
+    doc_ask_state,
+    finalize_assistant_message,
+    normalize_prompt,
+    on_theme_question,
+    queue_ask,
+    view_labels,
+)
 from kg_explorer import load_kg_snapshot, render_kg_explorer_html  # noqa: E402
+from landing_content import landing_stats, load_landing_content  # noqa: E402
+from styles import about_footer_html, hero_header_html  # noqa: E402
 
 
 def test_parse_sse_lines_handles_events_and_comments() -> None:
@@ -201,3 +221,225 @@ def test_kg_snapshot_and_html_have_no_external_cdn_scripts() -> None:
     assert "<script src=" not in html
     # Embedded JSON must remain valid
     assert json.dumps(snap["stats"], separators=(",", ":")) in html
+
+
+def test_hero_header_and_about_footer_links_and_portal_disabled() -> None:
+    hero = hero_header_html({"documents": 12, "chunks": 340, "entities": 56, "communities": 7})
+    hero_hrefs = re.findall(r'href="([^"]+)"', hero)
+    assert all(urlparse(h).hostname != "biocirv.beamcircular.org" for h in hero_hrefs)
+    assert 'aria-disabled="true"' in hero
+    assert "Coming soon" in hero
+    assert any(urlparse(h).hostname == "calbioscape.org" for h in hero_hrefs)
+    assert any(
+        urlparse(h).netloc == "github.com"
+        and urlparse(h).path == "/petercarbsmith/biocirv-kb/issues/new"
+        for h in hero_hrefs
+    )
+    assert 'rel="noopener noreferrer"' in hero
+
+    assert "kpi-chip" not in hero_header_html(None)
+    assert "kpi-chip" not in hero_header_html({"documents": 0, "chunks": 0})
+    escaped_hero = hero_header_html(None, bug_url='x" onmouseover="y')
+    assert "&quot; onmouseover=&quot;" in escaped_hero
+
+    footer = about_footer_html()
+    footer_hrefs = set(re.findall(r'href="([^"]+)"', footer))
+    assert footer_hrefs == {
+        "https://biocirv.org",
+        "https://www.youtube.com/watch?v=Da__T61Y8lU",
+        "https://www.schmidtsciences.org/viff/",
+        "https://www.schmidtsciences.org",
+    }
+    assert footer.count('rel="noopener noreferrer"') >= 4
+
+
+class _TabLockedDict(dict[str, Any]):
+    def __setitem__(self, key: str, value: Any) -> None:
+        if key == "active_tab":
+            raise RuntimeError("StreamlitWidgetAlreadyInstantiatedError")
+        super().__setitem__(key, value)
+
+
+def test_explore_state_queue_tab_safety_and_prompt_edges() -> None:
+    state: dict[str, Any] = {}
+    assert normalize_prompt("   ") is None
+    assert queue_ask(state, "") is None
+    assert state == {}
+
+    queued = queue_ask(state, "  What is almond shell lignin?  ")
+    assert queued == "What is almond shell lignin?"
+    assert state["pending_prompt"] == "What is almond shell lignin?"
+    assert state["active_tab"] == PRIMARY_VIEW
+    assert PRIMARY_VIEW in view_labels(demo_safe=True)
+    assert PRIMARY_VIEW in view_labels(demo_safe=False)
+    assert consume_pending_prompt(state) == "What is almond shell lignin?"
+    assert consume_pending_prompt(state) is None
+
+    # P0: writing active_tab inside queue_ask must fail before queuing pending_prompt
+    locked = _TabLockedDict()
+    with pytest.raises(RuntimeError, match="StreamlitWidgetAlreadyInstantiatedError"):
+        queue_ask(locked, "Will fail", tab=PRIMARY_VIEW)
+    assert "pending_prompt" not in locked
+
+    # on_theme_question never writes active_tab
+    assert on_theme_question(locked, "Theme question") == "Theme question"
+    assert locked["pending_prompt"] == "Theme question"
+    assert "active_tab" not in locked
+
+    padded = ("a" * 1995) + "     extra"
+    trimmed = normalize_prompt(padded)
+    assert trimmed is not None
+    assert len(trimmed) <= MAX_QUERY_CHARS
+    assert not trimmed.endswith(" ")
+
+
+def test_doc_ask_state_and_bug_url_privacy() -> None:
+    assert doc_ask_allowed({"license_class": "public"}, OPEN_LICENSE_CLASSES) is True
+    assert doc_ask_allowed({"license_class": "restricted"}, OPEN_LICENSE_CLASSES) is False
+    assert doc_ask_allowed({"license_class": "unknown"}, OPEN_LICENSE_CLASSES) is False
+
+    ok_pub, _ = doc_ask_state({"license_class": "public"}, OPEN_LICENSE_CLASSES)
+    assert ok_pub is True
+
+    ok_rest, msg_rest = doc_ask_state({"license_class": "restricted"}, OPEN_LICENSE_CLASSES)
+    assert ok_rest is False
+    assert "Institutional Scope" in msg_rest
+
+    ok_unk, msg_unk = doc_ask_state({"license_class": "unknown"}, ALL_DEMO_LICENSE_CLASSES)
+    assert ok_unk is False
+    assert "Institutional Scope" not in msg_unk
+
+    for empty_doc in [{}, {"license_class": None}]:
+        ok_e, msg_e = doc_ask_state(empty_doc, ALL_DEMO_LICENSE_CLASSES)
+        assert ok_e is False
+        assert "Institutional Scope" not in msg_e
+
+    ok_ws, _ = doc_ask_state({"license_class": " Restricted "}, OPEN_LICENSE_CLASSES)
+    assert ok_ws is False
+
+    url = bug_report_url(mode="standard")
+    assert url.startswith("https://github.com/petercarbsmith/biocirv-kb/issues/new?")
+    parsed = parse_qs(urlparse(url).query)
+    assert parsed["labels"] == ["bug"]
+    body = parsed["body"][0]
+    for forbidden in ["query", "api_key", "Bearer", "almond shell"]:
+        assert forbidden not in body
+
+
+def test_finalize_assistant_message_states() -> None:
+    empty_int = finalize_assistant_message(full_text="", profile="deep", interrupted=True)
+    assert empty_int["interrupted"] is True
+    assert empty_int["content"] != ""
+
+    err_int = finalize_assistant_message(
+        full_text="Partial",
+        profile="deep",
+        interrupted=True,
+        error_message="upstream timeout",
+    )
+    assert err_int["content"] == "Partial"
+    assert err_int["error_message"] == "upstream timeout"
+    assert err_int["profile"] == "deep"
+
+
+def test_landing_content_yaml_and_live_stats() -> None:
+    content = load_landing_content()
+    themes = content["themes"]
+    assert len(themes) == 7
+    theme_ids = {t["id"] for t in themes}
+    all_questions: list[str] = []
+    for theme in themes:
+        questions = theme["questions"]
+        assert len(questions) == 2
+        all_questions.extend(questions)
+
+    snap = load_kg_snapshot()
+    node_labels = {n[0] for n in snap["nodes"]}
+    tour = content["tour"]
+    assert len(tour) == 5
+    for step in tour:
+        assert step["target_entity"] in node_labels
+        assert step["theme_id"] in theme_ids
+        all_questions.append(step["question"])
+
+    for sq in content["starter_questions"]:
+        all_questions.append(sq["question"])
+
+    assert len(all_questions) == 23
+    assert all(0 < len(q) <= MAX_QUERY_CHARS for q in all_questions)
+    assert "\N{EM DASH}" not in (APP_DIR / "landing_content.yaml").read_text(encoding="utf-8")
+
+    assert landing_stats(None, None) == []
+    assert landing_stats(None, snap) == [
+        ("Knowledge Graph Entities", 3774),
+        ("Graph Relationships", 4110),
+        ("Thematic Communities", 133),
+    ]
+    live = landing_stats(
+        {"documents": 120, "chunks": 4500, "entities": 3800, "communities": 133}, snap
+    )
+    assert ("Documents", 120) in live
+    assert ("Thematic Communities", 133) in live
+
+
+def test_kg_explorer_open_scope_suppression_tour_and_xss_safety() -> None:
+    snap = load_kg_snapshot()
+    tour = load_landing_content()["tour"]
+    first_desc = snap["nodes"][0][5]
+    first_comm_desc = snap["comms"][0][2]
+    assert first_desc and first_comm_desc
+
+    suppressed_html = render_kg_explorer_html(snap, suppress_descriptions=True, tour_steps=tour)
+    assert first_desc not in suppressed_html
+    assert first_comm_desc not in suppressed_html
+    assert "public scope" in suppressed_html
+    assert "Theme (by entity type, approx.)" in suppressed_html
+    assert "Bridges (by entity type)" in suppressed_html
+    assert "Select all" in suppressed_html
+    assert "Deselect all" in suppressed_html
+    assert "Invert" in suppressed_html
+    assert "Almond feedstock composition" in suppressed_html
+
+    evil_snap = {
+        "stats": [1, 0, 1],
+        "comms": [["evil", 1, "summary"]],
+        "nodes": [["</script><img onerror=x>", "Feedstock", 10, 1, 0, "desc"]],
+        "edges": [],
+    }
+    evil_html = render_kg_explorer_html(evil_snap)
+    assert "</script><img" not in evil_html
+    assert "\\u003c/script>" in evil_html
+
+
+def test_stream_answer_deltas_eof_without_done_marks_interrupted(monkeypatch: Any) -> None:
+    sse_lines = [
+        "event: delta",
+        'data: {"text": "Partial text"}',
+        "",
+    ]
+
+    @contextmanager
+    def _fake_stream(*_args: Any, **_kwargs: Any) -> Any:
+        yield _FakeStreamResponse(sse_lines)
+
+    monkeypatch.setattr(httpx, "stream", _fake_stream)
+    result = StreamResult()
+    chunks = list(
+        stream_answer_deltas(
+            api_url="https://example.test",
+            api_key="k",
+            payload=build_answer_payload(query="test", profile="deep", stream=True),
+            result=result,
+        )
+    )
+    assert "".join(chunks) == "Partial text"
+    assert result.full_text == "Partial text"
+    assert result.interrupted is True
+    assert result.completed is False
+
+
+def test_no_hardcoded_mockup_placeholders_in_app_python() -> None:
+    for py_file in APP_DIR.glob("*.py"):
+        text = py_file.read_text(encoding="utf-8")
+        assert "DOC_ENTS" not in text, f"Mockup placeholder DOC_ENTS found in {py_file.name}"
+        assert "Sample passage" not in text, f"Mockup text found in {py_file.name}"
