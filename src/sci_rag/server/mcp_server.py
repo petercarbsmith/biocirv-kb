@@ -149,14 +149,26 @@ def build_mcp_server(
             "compression": compression,
         }
 
-    async def get_document(document_id: str) -> dict[str, Any]:
+    async def get_document(
+        document_id: str,
+        license_classes: list[str] | None = None,
+    ) -> dict[str, Any]:
         """Fetch one document's full metadata and a preview of its chunks.
 
         Use after search_corpus or answer_question to inspect a cited
         source: authors, year, DOI, license class, where it came from, and
-        the first chunks of its text.
+        the first chunks of its text. Pass ``license_classes`` to withhold
+        chunk previews for documents outside that allowlist.
         """
-        document, chunks = await service.get_document(document_id)
+        document, chunks = await service.get_document(document_id, license_classes=license_classes)
+        allowed_set = (
+            {lc.strip().lower() for lc in license_classes if lc.strip()}
+            if license_classes is not None
+            else None
+        )
+        previews_restricted = (
+            allowed_set is not None and document.license_class.strip().lower() not in allowed_set
+        )
         return {
             "id": document.id,
             "title": document.title,
@@ -168,6 +180,7 @@ def build_mcp_server(
             "source_ref": document.source_ref,
             "license_class": document.license_class,
             "chunk_count": document.chunk_count,
+            "previews_restricted": previews_restricted,
             "chunks": [
                 {
                     "chunk_id": chunk.id,

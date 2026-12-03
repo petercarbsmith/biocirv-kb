@@ -204,6 +204,7 @@ class DocumentDetail(DocumentSummary):
     formatted_citation: str | None
     page_count: int | None
     chunks: list[ChunkPreview]
+    previews_restricted: bool = False
 
 
 class HealthResponse(BaseModel):
