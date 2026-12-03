@@ -7,6 +7,8 @@ surface the docs promise.
 import re
 from pathlib import Path
 
+import pytest
+import typer.rich_utils
 from typer.testing import CliRunner
 
 from sci_rag.cli.main import app
@@ -16,6 +18,12 @@ from sci_rag.cli.main import app
 # slips through so these asserts are environment-independent.
 runner = CliRunner(env={"NO_COLOR": "1", "TERM": "dumb", "COLUMNS": "300"})
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+@pytest.fixture(autouse=True)
+def _disable_typer_force_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Prevent GITHUB_ACTIONS=true from locking Typer's Rich console to 80 cols."""
+    monkeypatch.setattr(typer.rich_utils, "FORCE_TERMINAL", False)
 
 
 def _plain(output: str) -> str:
@@ -74,10 +82,18 @@ def test_documented_flags_exist() -> None:
     for flag in ("--dry-run", "--apply", "--no-llm", "--threshold", "--llm-threshold"):
         assert flag in resolve_help
     eval_help = _plain(runner.invoke(app, ["eval", "retrieval", "--help"]).output)
-    for flag in ("--ablation", "--condition", "--questions", "--limit", "--snapshot"):
+    for flag in (
+        "--ablation",
+        "--condition",
+        "--questions",
+        "--limit",
+        "--max-per-document",
+        "--snapshot",
+    ):
         assert flag in eval_help
     answer_help = _plain(runner.invoke(app, ["answer", "--help"]).output)
-    assert "--include-retracted" in answer_help
+    for flag in ("--mode", "--max-per-document", "--include-retracted"):
+        assert flag in answer_help
     enrich_help = _plain(runner.invoke(app, ["corpus", "enrich", "--help"]).output)
     for flag in ("--dry-run", "--limit", "--mailto"):
         assert flag in enrich_help

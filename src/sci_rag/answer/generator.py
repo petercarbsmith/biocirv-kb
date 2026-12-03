@@ -55,9 +55,9 @@ DEFAULT_ANSWER_MAX_TOKENS = 8192
 
 _FALLBACK_SYNTHESIS_TEMPLATE = Template(
     "You are an expert research analyst for this domain: $DOMAIN_NAME.\n\n"
-    "Answer the user's question thoroughly using ONLY the numbered sources below. Cite every "
-    "empirical claim inline by putting the source number in brackets, like [1] or [2][4], "
-    "immediately after the claim it supports.\n\n"
+    "Answer the user's question clearly and concisely using ONLY the numbered sources below. "
+    "Cite every empirical claim inline by putting the source number in brackets, like [1] or "
+    "[2][4], immediately after the claim it supports.\n\n"
     "Ground rules:\n"
     "- Whole-question refusal: if the sources do not contain the answer at all, say so plainly "
     "and say what IS covered instead. Never fill gaps from general knowledge.\n"
@@ -75,12 +75,16 @@ _FALLBACK_SYNTHESIS_TEMPLATE = Template(
     "side across sources ([1], [3]), but only state a causal or mechanistic link between a "
     "property in one source and an outcome in another when a cited source states that mechanism. "
     "Otherwise phrase the potential connection as an open question under Evidence gaps.\n"
+    "- Proportional depth: scale length to the question. For focused questions, aim for 2 to 4 "
+    "concise paragraphs (or one short bullet list) covering the key cited findings without "
+    "padding or repeating background. For broader multi-part or cross-pathway comparisons, let "
+    "the answer breathe with short headings or a compact comparison table, while keeping each "
+    "point tight and avoiding repetition.\n"
     "- Distinguish direct findings from synthesis and name gaps plainly: make clear what a "
     "source directly reports ([1]) versus what follows by combining cited figures. If sources "
-    "disagree or use different system boundaries, state both and cite each. Organize multi-part "
-    "answers clearly with short headings, bullet points, or compact comparison tables when "
-    'appropriate, and end with a brief "Evidence gaps" section whenever part of the question is '
-    "not covered by the retrieved sources.\n\n"
+    "disagree or use different system boundaries, state both and cite each. End with a brief "
+    '"Evidence gaps" section (a few short bullets) whenever part of the question is not covered '
+    "by the retrieved sources.\n\n"
     "Sources:\n\n$SOURCES\n\nQuestion: $QUERY\n"
 )
 
