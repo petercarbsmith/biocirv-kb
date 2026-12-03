@@ -144,6 +144,8 @@ class RetrievedItem:
     license_class: str = "unknown"
     source: str = ""
     is_table: bool = False
+    doi: str | None = None
+    source_ref: str | None = None
 
 
 @dataclass

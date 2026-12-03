@@ -38,10 +38,14 @@ from api_client import (  # noqa: E402
     call_answer_sync,
     fetch_all_documents,
     fetch_status,
-    render_citation_line,
     stream_answer_deltas,
     trace_hit_count,
     translate_error,
+)
+from citations_ui import (  # noqa: E402
+    condense_citations,
+    format_answer_with_tooltips,
+    render_evidence_rail_html,
 )
 from corpus_browser import render_corpus_browser  # noqa: E402
 from explore_state import (  # noqa: E402
@@ -59,13 +63,17 @@ from kg_explorer import load_kg_snapshot, render_kg_explorer_html  # noqa: E402
 from landing_content import landing_stats, load_landing_content  # noqa: E402
 from styles import APP_CSS, about_footer_html, hero_header_html  # noqa: E402
 
+_ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+USER_AVATAR = str(_ASSETS_DIR / "avatar_user.svg")
+ASSISTANT_AVATAR = str(_ASSETS_DIR / "avatar_assistant.svg")
+
 # ---------------------------------------------------------------------------
 # Page config (must be the first Streamlit call)
 # ---------------------------------------------------------------------------
 
 st.set_page_config(
     page_title="BioCirV Knowledge Base",
-    page_icon="B",
+    page_icon=ASSISTANT_AVATAR,
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -198,21 +206,6 @@ def _render_assistant_extras(message: dict[str, Any]) -> None:
     if message.get("degraded"):
         st.warning(DEGRADED_WARNING)
 
-    citations: list[dict[str, Any]] = message.get("citations") or []
-    if citations:
-        cited_count = sum(1 for c in citations if c.get("cited"))
-        has_cited_flags = any("cited" in c for c in citations)
-        sources_label = (
-            f"Sources ({cited_count} cited / {len(citations)} retrieved)"
-            if has_cited_flags
-            else f"Sources ({len(citations)})"
-        )
-        with st.expander(sources_label, expanded=False):
-            for i, citation in enumerate(citations, start=1):
-                st.markdown(render_citation_line(i, citation))
-                if i < len(citations):
-                    st.divider()
-
     traces: list[dict[str, Any]] = message.get("traces") or []
     if traces:
         _render_trace_expander(
@@ -221,6 +214,30 @@ def _render_assistant_extras(message: dict[str, Any]) -> None:
             mode=message.get("mode"),
             model=message.get("model"),
         )
+
+
+def _render_assistant_turn(message: dict[str, Any], *, message_key: str) -> None:
+    """Render a completed assistant answer with superscript tooltips and side evidence rail."""
+    citations: list[dict[str, Any]] = message.get("citations") or []
+    content = str(message.get("content") or "")
+    condensed = condense_citations(content, citations)
+    has_evidence = bool(condensed.cited_groups or condensed.uncited_groups)
+
+    if has_evidence:
+        ans_col, rail_col = st.columns([1.95, 1.05], gap="medium")
+        with ans_col, st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
+            formatted = format_answer_with_tooltips(content, condensed, message_key=message_key)
+            st.markdown(formatted, unsafe_allow_html=True)
+            _render_assistant_extras(message)
+        with rail_col:
+            st.markdown(
+                render_evidence_rail_html(condensed, message_key=message_key),
+                unsafe_allow_html=True,
+            )
+    else:
+        with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
+            st.markdown(content)
+            _render_assistant_extras(message)
 
 
 def _execute_query(
@@ -257,33 +274,55 @@ def _execute_query(
             "interrupted": False,
         }
     )
-    with st.chat_message("user"):
+    with st.chat_message("user", avatar=USER_AVATAR):
         st.markdown(prompt)
 
-    with st.chat_message("assistant"):
-        # Leave top_k and max_per_document unset so the server's per-mode
-        # domain defaults (answer.strict / answer.synthesis) remain the single
-        # source of truth.
-        payload = build_answer_payload(
-            query=prompt,
-            profile=api_profile,
-            mode=answer_mode,
-            history=prior_history,
-            stream=not DEMO_SAFE_MODE,
-            year_min=year_min,
-            year_max=year_max,
-            license_classes=license_classes,
+    # Leave top_k and max_per_document unset so the server's per-mode
+    # domain defaults (answer.strict / answer.synthesis) remain the single
+    # source of truth.
+    payload = build_answer_payload(
+        query=prompt,
+        profile=api_profile,
+        mode=answer_mode,
+        history=prior_history,
+        stream=not DEMO_SAFE_MODE,
+        year_min=year_min,
+        year_max=year_max,
+        license_classes=license_classes,
+    )
+
+    placeholder_msg = finalize_assistant_message(
+        full_text="",
+        profile=api_profile,
+        scope=current_scope,
+        interrupted=True,
+    )
+    st.session_state.messages.append(placeholder_msg)
+    msg_idx = len(st.session_state.messages) - 1
+    msg_key = f"m{msg_idx}"
+
+    ans_col, rail_col = st.columns([1.95, 1.05], gap="medium")
+    with rail_col:
+        rail_slot = st.empty()
+        rail_slot.markdown(
+            '<div class="ev-rail"><div class="ev-rail-head">'
+            '<span class="ev-rail-title">Sources &amp; Evidence</span>'
+            "</div>"
+            '<div class="ev-rail-placeholder">Gathering cited sources...</div>'
+            "</div>",
+            unsafe_allow_html=True,
         )
 
-        placeholder_msg = finalize_assistant_message(
-            full_text="",
-            profile=api_profile,
-            scope=current_scope,
-            interrupted=True,
-        )
-        st.session_state.messages.append(placeholder_msg)
-        msg_idx = len(st.session_state.messages) - 1
+    def _populate_rail(msg: dict[str, Any]) -> Any:
+        condensed = condense_citations(str(msg.get("content") or ""), msg.get("citations") or [])
+        rail_html = render_evidence_rail_html(condensed, message_key=msg_key)
+        if rail_html:
+            rail_slot.markdown(rail_html, unsafe_allow_html=True)
+        else:
+            rail_slot.empty()
+        return condensed
 
+    with ans_col, st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
         if DEMO_SAFE_MODE:
             with st.spinner("Searching the knowledge base..."):
                 try:
@@ -300,10 +339,15 @@ def _execute_query(
                         model=data.get("model"),
                         interrupted=False,
                     )
-                    st.markdown(msg["content"])
+                    condensed = _populate_rail(msg)
+                    formatted = format_answer_with_tooltips(
+                        msg["content"], condensed, message_key=msg_key
+                    )
+                    st.markdown(formatted, unsafe_allow_html=True)
                     _render_assistant_extras(msg)
                     st.session_state.messages[msg_idx] = msg
                 except Exception as exc:
+                    rail_slot.empty()
                     err = translate_error(exc)
                     st.error(err)
                     st.session_state.messages[msg_idx] = finalize_assistant_message(
@@ -335,10 +379,13 @@ def _execute_query(
                 st.session_state.messages[msg_idx]["content"] = result.full_text
                 yield chunk
 
-        st.write_stream(_tracked_stream())
+        body_slot = st.empty()
+        with body_slot:
+            st.write_stream(_tracked_stream())
 
         if result.interrupted and not result.full_text:
             if not result.retryable:
+                rail_slot.empty()
                 err = result.error_message or "Request failed."
                 status_box.update(label="Request failed", state="error")
                 st.error(err)
@@ -368,11 +415,16 @@ def _execute_query(
                     model=data.get("model"),
                     interrupted=False,
                 )
-                st.markdown(msg["content"])
+                condensed = _populate_rail(msg)
+                formatted = format_answer_with_tooltips(
+                    msg["content"], condensed, message_key=msg_key
+                )
+                body_slot.markdown(formatted, unsafe_allow_html=True)
                 _render_assistant_extras(msg)
                 st.session_state.messages[msg_idx] = msg
                 return
             except Exception as exc:
+                rail_slot.empty()
                 err = translate_error(exc)
                 status_box.update(label="Request failed", state="error")
                 st.error(err)
@@ -403,6 +455,10 @@ def _execute_query(
             interrupted=result.interrupted,
             error_message=result.error_message,
         )
+        condensed = _populate_rail(msg)
+        if condensed.by_original_index:
+            formatted = format_answer_with_tooltips(msg["content"], condensed, message_key=msg_key)
+            body_slot.markdown(formatted, unsafe_allow_html=True)
         _render_assistant_extras(msg)
         st.session_state.messages[msg_idx] = msg
 
@@ -564,11 +620,12 @@ with tabs[0]:
 
     history_container = st.container()
     with history_container:
-        for message in st.session_state.messages:
-            with st.chat_message(message["role"]):
-                st.markdown(message["content"])
-                if message["role"] == "assistant":
-                    _render_assistant_extras(message)
+        for idx, message in enumerate(st.session_state.messages):
+            if message["role"] == "assistant":
+                _render_assistant_turn(message, message_key=f"m{idx}")
+            else:
+                with st.chat_message("user", avatar=USER_AVATAR):
+                    st.markdown(message["content"])
 
         submitted_prompt = normalize_prompt(typed_prompt) if submitted else None
         active_prompt = submitted_prompt or consume_pending_prompt(st.session_state)

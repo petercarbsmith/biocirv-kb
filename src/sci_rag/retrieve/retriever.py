@@ -422,6 +422,8 @@ class Retriever:
                         Document.formatted_citation,
                         Document.license_class,
                         Document.source,
+                        Document.doi,
+                        Document.source_ref,
                     )
                     .join(Document, Chunk.document_id == Document.id)
                     # Scope was applied inside every stage; re-applying here is
@@ -442,6 +444,8 @@ class Retriever:
                         license_class=row.license_class,
                         source=row.source,
                         is_table=row.is_table,
+                        doi=row.doi,
+                        source_ref=row.source_ref,
                     )
             if community_ids:
                 rows = await session.execute(

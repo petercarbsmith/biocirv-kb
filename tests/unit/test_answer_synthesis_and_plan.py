@@ -503,3 +503,71 @@ async def test_offline_skipped_rewrite_with_empty_retrieval_emits_followup_unres
     ]
     done = next(ev for ev in events if ev.type == "done")
     assert done.data["finish_reason"] == "followup_unresolved"
+
+
+async def test_citation_excerpts_and_metadata_respect_license_boundaries() -> None:
+    """Open sources expose bounded excerpts + DOI/source_ref; restricted/unknown withhold text."""
+    domain = load_domain(REPO_ROOT / "domain")
+    open_item = RetrievedItem(
+        kind="chunk",
+        id="c-open",
+        score=0.95,
+        layers=["vector"],
+        title="Open Biomass Report",
+        content="Almond shells contain   28% lignin and 3% ash on a dry weight basis.\nMore detail.",
+        document_id="doc-open",
+        section_path="Results > Proximate Analysis",
+        citation="Smith et al. (2024). Open Biomass Report.",
+        license_class="open_commercial",
+        doi="10.1000/open.1",
+        source_ref="https://example.org/open-report",
+    )
+    restricted_item = RetrievedItem(
+        kind="chunk",
+        id="c-rest",
+        score=0.85,
+        layers=["vector"],
+        title="Paywalled Journal Article",
+        content="Proprietary verbatim table values that must not be emitted in excerpts.",
+        document_id="doc-rest",
+        section_path="Table 2",
+        citation="Doe et al. (2025). Paywalled Journal Article.",
+        license_class="restricted",
+        doi="10.1000/rest.2",
+        source_ref="https://publisher.example/rest",
+    )
+    unknown_item = RetrievedItem(
+        kind="chunk",
+        id="c-unk",
+        score=0.75,
+        layers=["vector"],
+        title="Unverified Document",
+        content="Unverified rights text must also be withheld.",
+        document_id="doc-unk",
+        license_class="unknown",
+    )
+    retriever = _StubRetriever(domain, [open_item, restricted_item, unknown_item])
+    llm = MockLLM(responses=["Almond shells have 28% lignin [1] and other properties [2][3]."])
+    engine = AnswerEngine(
+        settings=Settings(_env_file=None),
+        retriever=retriever,  # type: ignore[arg-type]
+        llm=llm,
+    )
+
+    events = [ev async for ev in engine.answer_stream("almond shell lignin")]
+    cit_event = next(ev for ev in events if ev.type == "citations")
+    payload_cits = cit_event.data["citations"]
+    assert len(payload_cits) == 3
+
+    assert payload_cits[0]["excerpt"] == (
+        "Almond shells contain 28% lignin and 3% ash on a dry weight basis. More detail."
+    )
+    assert payload_cits[0]["doi"] == "10.1000/open.1"
+    assert payload_cits[0]["source_ref"] == "https://example.org/open-report"
+    assert payload_cits[0]["cited"] is True
+
+    # Rights boundary: restricted and unknown sources must never emit verbatim chunk text.
+    assert payload_cits[1]["excerpt"] is None
+    assert payload_cits[1]["doi"] == "10.1000/rest.2"
+    assert payload_cits[1]["section_path"] == "Table 2"
+    assert payload_cits[2]["excerpt"] is None

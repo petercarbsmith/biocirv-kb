@@ -97,7 +97,7 @@ def citation_url(citation: dict[str, Any]) -> str | None:
 def render_citation_line(idx: int, citation: dict[str, Any]) -> str:
     """Format a single citation with numbered label, license badge, and official link."""
     title = citation.get("title") or "Untitled"
-    formatted = citation.get("formatted_citation")
+    formatted = citation.get("formatted_citation") or citation.get("citation")
     badge = format_license_badge(citation.get("license_class"))
     url = citation_url(citation)
 
@@ -117,9 +117,11 @@ def render_citation_line(idx: int, citation: dict[str, Any]) -> str:
         parts.append(f"*{title}*")
         body = " ".join(parts)
 
+    section = citation.get("section_path")
+    sec_tag = f" · `{section.strip()}`" if isinstance(section, str) and section.strip() else ""
     link = f" · [Open source]({url})" if url else ""
     context_tag = " · `Retrieved context`" if citation.get("cited") is False else ""
-    return f"**[{idx}]** {body}  \n{badge}{context_tag}{link}"
+    return f"**[{idx}]** {body}  \n{badge}{sec_tag}{context_tag}{link}"
 
 
 def parse_sse_lines(lines: Iterable[str]) -> Iterator[tuple[str, dict[str, Any]]]:
