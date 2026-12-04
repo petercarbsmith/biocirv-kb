@@ -154,3 +154,48 @@ def bug_report_url(
     )
     params = urlencode({"labels": "bug", "title": "[Bug]: ", "body": body})
     return f"{repo_url.rstrip('/')}/issues/new?{params}"
+
+
+def filter_corpus_documents(
+    docs: list[dict[str, Any]],
+    *,
+    query: str = "",
+    license_filter: str = "All",
+    theme_filter: str = "All",
+    year_min: int | None = None,
+    year_max: int | None = None,
+    theme_labels: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Filter corpus catalog rows by text query, theme, license class, and publication year."""
+    q = query.strip().lower()
+    labels = theme_labels or {}
+    out: list[dict[str, Any]] = []
+    for doc in docs:
+        if license_filter != "All" and doc.get("license_class") != license_filter:
+            continue
+        doc_theme = str(doc.get("theme") or "").strip()
+        if theme_filter == "__untagged__":
+            if doc_theme:
+                continue
+        elif theme_filter != "All" and doc_theme != theme_filter:
+            continue
+        yr = doc.get("publication_year")
+        if year_min is not None and (yr is None or yr < year_min):
+            continue
+        if year_max is not None and (yr is None or yr > year_max):
+            continue
+        if q:
+            haystack = " ".join(
+                [
+                    str(doc.get("title") or ""),
+                    " ".join(doc.get("authors") or []),
+                    str(doc.get("doi") or ""),
+                    str(doc.get("source") or ""),
+                    doc_theme,
+                    labels.get(doc_theme, ""),
+                ]
+            ).lower()
+            if q not in haystack:
+                continue
+        out.append(doc)
+    return out

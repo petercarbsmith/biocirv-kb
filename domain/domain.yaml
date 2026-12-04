@@ -234,3 +234,32 @@ answer:
   synthesis:
     top_k: 12
     max_per_document: 3
+themes:
+  - name: feedstock_supply
+    label: Feedstock supply
+    color: "#669f2a"
+    description: Where agricultural residues come from, seasonal availability, and county-level supply.
+  - name: ag_logistics
+    label: Ag logistics
+    color: "#f38744"
+    description: Harvest, collection, hauling, storage, and the cost of moving biomass.
+  - name: biomass_characterization
+    label: Feedstock composition
+    color: "#16b364"
+    description: Carbohydrates, lignin, ash, moisture, and elemental makeup of residues.
+  - name: conversion_bioprocessing
+    label: Conversion & bioprocessing
+    color: "#36bffa"
+    description: Pretreatment, hydrolysis, fermentation, and thermochemical conversion routes.
+  - name: tea_lca_systems
+    label: Techno-economics & LCA
+    color: "#8b5cf6"
+    description: Cost models, lifecycle emissions accounting, and system-level comparisons.
+  - name: policy_markets_infra
+    label: Policy, markets & infrastructure
+    color: "#ef4444"
+    description: Air-quality rules, incentives, byproduct markets, and regional facilities.
+  - name: methods_reference
+    label: Methods & reference
+    color: "#14b8a6"
+    description: Standard analytical protocols and laboratory reference guides.

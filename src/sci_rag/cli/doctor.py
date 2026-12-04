@@ -36,7 +36,7 @@ _PROMPT_FILES = (
     "judge_grounding",
     "judge_correctness",
 )
-_LATEST_SCHEMA_REVISION = "0006"
+_LATEST_SCHEMA_REVISION = "0007"
 
 
 @dataclass
@@ -84,6 +84,7 @@ def _ontology_coherence_check(config: DomainConfig) -> Check:
         ("entity type", config.entity_types),
         ("relation type", config.relation_types),
         ("query class", config.query_classes),
+        ("theme", config.themes),
     ):
         seen: set[str] = set()
         for spec in specs:
@@ -216,7 +217,7 @@ def _grounding_check(questions: list[SeedQuestion], titles: set[str]) -> Check:
     )
 
 
-def _manifest_check(manifest_path: Path) -> Check | None:
+def _manifest_check(manifest_path: Path, *, known_themes: set[str] | None = None) -> Check | None:
     """Paths that still exist, and how many rows nobody has classified.
 
     Returns ``None`` when there is no manifest: a project that ingests by
@@ -256,6 +257,18 @@ def _manifest_check(manifest_path: Path) -> Check | None:
             "Unknown rights are excluded from scoped retrieval, which is the safe "
             'default. Decide them: see "Scope precedes ranking" in docs/methodology.md.',
         )
+    if known_themes:
+        unknown_themes = sorted(
+            {entry.theme for entry in entries if entry.theme and entry.theme not in known_themes}
+        )
+        if unknown_themes:
+            return Check(
+                "manifest",
+                "warn",
+                f"{len(unknown_themes)} theme(s) not declared in domain.yaml: "
+                + ", ".join(unknown_themes[:5]),
+                "Match domain.yaml themes[].name or add the missing theme definitions.",
+            )
     return Check("manifest", "ok", f"{len(entries)} row(s), every path present, rights declared")
 
 
@@ -521,7 +534,8 @@ async def _run_checks(*, probe: bool) -> list[Check]:
             )
 
     # --- corpus manifest ---------------------------------------------------
-    manifest_check = _manifest_check(settings.data_dir / "corpus.jsonl")
+    known_themes = set(domain.theme_names) if domain is not None and domain.theme_names else None
+    manifest_check = _manifest_check(settings.data_dir / "corpus.jsonl", known_themes=known_themes)
     if manifest_check is not None:
         checks.append(manifest_check)
 

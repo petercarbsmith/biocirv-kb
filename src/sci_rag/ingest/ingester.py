@@ -125,15 +125,19 @@ async def _ingest_one(
     digest = content_hash_for(drafts)
     try:
         async with session_scope() as session:
-            existing = await session.scalar(
-                select(Document.id).where(Document.content_hash == digest)
+            existing_doc = await session.scalar(
+                select(Document).where(Document.content_hash == digest)
             )
-            if existing:
+            if existing_doc is not None:
+                detail = f"same content as document {existing_doc.id}"
+                if entry.theme is not None and existing_doc.theme != entry.theme:
+                    existing_doc.theme = entry.theme
+                    detail = f"{detail}; updated theme to {entry.theme!r}"
                 return IngestOutcome(
                     path=path_str,
                     status="skipped_duplicate",
-                    detail=f"same content as document {existing}",
-                    document_id=existing,
+                    detail=detail,
+                    document_id=existing_doc.id,
                 )
 
             vectors = await embedder.embed([d.content for d in drafts], task="document")
@@ -146,6 +150,7 @@ async def _ingest_one(
                 publication_year=entry.year,
                 doi=entry.doi,
                 journal=entry.journal,
+                theme=entry.theme,
                 formatted_citation=build_citation(entry, title),
                 license_class=entry.license_class,
                 license_source=entry.license_source

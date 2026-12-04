@@ -65,6 +65,11 @@ DOMAIN_DESCRIPTIONS = {
     "query_classes[].name": "Query-class identifier.",
     "query_classes[].keywords": "Lowercase terms matched against tokenized questions.",
     "query_classes[].hyde_instruction": "Domain-specific style for the hypothetical evidence passage.",
+    "themes": "Optional high-level corpus themes used to group documents and exploration views.",
+    "themes[].name": "Canonical theme identifier referenced by manifest `theme` values.",
+    "themes[].label": "Display label for the theme in user interfaces.",
+    "themes[].color": "Optional hex color accent for the theme.",
+    "themes[].description": "Short explanation of what documents belong to this theme.",
     "retrieval": "Fusion, candidate, graph-confidence, and optional reranker tuning.",
     "retrieval.weights": "Per-layer multipliers used by weighted reciprocal rank fusion.",
     "retrieval.rrf_k": "RRF smoothing constant.",
@@ -150,6 +155,7 @@ MANIFEST_DESCRIPTIONS = {
     "license_class": "Redistribution rights: `public`, `open_commercial`, `open_noncommercial`, `restricted`, or `unknown`. Never drafted; `unknown` is excluded from any request that restricts rights.",
     "license_source": "The sentence or signal the license class was based on, kept as evidence.",
     "source": "Your own grouping label, such as `journal_papers` or `agency_reports`. Becomes a retrieval filter.",
+    "theme": "Optional subject theme identifier (matching `domain.yaml` `themes[].name`) used to group and filter documents.",
 }
 
 SEED_DESCRIPTIONS = {

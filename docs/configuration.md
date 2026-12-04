@@ -75,6 +75,11 @@ each entry.
 | `query_classes[].name` | str | required | Query-class identifier. |
 | `query_classes[].keywords` | list[str] | [] | Lowercase terms matched against tokenized questions. |
 | `query_classes[].hyde_instruction` | str | "" | Domain-specific style for the hypothetical evidence passage. |
+| `themes` | list[ThemeSpec] | [] | Optional high-level corpus themes used to group documents and exploration views. |
+| `themes[].name` | str | required | Canonical theme identifier referenced by manifest `theme` values. |
+| `themes[].label` | str | "" | Display label for the theme in user interfaces. |
+| `themes[].color` | str | "" | Optional hex color accent for the theme. |
+| `themes[].description` | str | "" | Short explanation of what documents belong to this theme. |
 | `retrieval` | RetrievalTuning | see nested fields | Fusion, candidate, graph-confidence, and optional reranker tuning. |
 | `retrieval.weights` | dict[str, float] | {"community": 0.6, "graph": 0.8, "hyde": 1.2, "keyword": 1.0, "vector": 1.5} | Per-layer multipliers used by weighted reciprocal rank fusion. |
 | `retrieval.rrf_k` | int | 60 | RRF smoothing constant. |
@@ -121,6 +126,7 @@ manifest lint` checks it. Paths resolve relative to the manifest file.
 | `license_class` | str | unknown | Redistribution rights: `public`, `open_commercial`, `open_noncommercial`, `restricted`, or `unknown`. Never drafted; `unknown` is excluded from any request that restricts rights. |
 | `license_source` | str \| NoneType | unset | The sentence or signal the license class was based on, kept as evidence. |
 | `source` | str | local | Your own grouping label, such as `journal_papers` or `agency_reports`. Becomes a retrieval filter. |
+| `theme` | str \| NoneType | unset | Optional subject theme identifier (matching `domain.yaml` `themes[].name`) used to group and filter documents. |
 
 ## `domain/eval_seed_questions.jsonl`
 

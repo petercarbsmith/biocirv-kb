@@ -29,6 +29,7 @@ def _summary(document: Document) -> DocumentSummary:
         id=document.id,
         title=document.title,
         source=document.source,
+        theme=document.theme,
         license_class=document.license_class,
         authors=document.authors or [],
         publication_year=document.publication_year,
@@ -45,12 +46,19 @@ async def list_documents(
     page_size: int = Query(20, ge=1, le=100),
     search: str | None = Query(None, description="Case-insensitive title substring."),
     source: str | None = Query(None),
+    theme: str | None = Query(None),
     license_class: str | None = Query(None),
     auth: AuthContext = require_scopes("corpus:read"),
 ) -> DocumentListResponse:
     service: RagService = request.app.state.service
+    normalized_theme = theme.strip() or None if theme is not None else None
     documents, total = await service.list_documents(
-        page=page, page_size=page_size, search=search, source=source, license_class=license_class
+        page=page,
+        page_size=page_size,
+        search=search,
+        source=source,
+        theme=normalized_theme,
+        license_class=license_class,
     )
     return DocumentListResponse(
         documents=[_summary(d) for d in documents],

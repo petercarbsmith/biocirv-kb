@@ -183,6 +183,11 @@ async def test_documents_catalog_and_detail(client) -> None:  # type: ignore[no-
     assert body["total"] == 1
     document = body["documents"][0]
     assert document["title"].startswith("Colusa Basin Rice Straw")
+    assert "theme" in document
+
+    no_theme = await client.get("/v1/documents", params={"theme": "nonexistent_theme"})
+    assert no_theme.status_code == 200
+    assert no_theme.json()["total"] == 0
 
     detail = await client.get(f"/v1/documents/{document['id']}")
     assert detail.status_code == 200
