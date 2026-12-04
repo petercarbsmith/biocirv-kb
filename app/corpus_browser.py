@@ -19,41 +19,19 @@ from api_client import (
     fetch_document_detail,
     translate_error,
 )
-from explore_state import doc_ask_state
-from styles import license_pill_html
+from explore_state import doc_ask_state, filter_corpus_documents
+from landing_content import load_landing_content
+from styles import license_pill_html, theme_pill_html
 
 
-def _filter_documents(
-    docs: list[dict[str, Any]],
-    *,
-    query: str,
-    license_filter: str,
-    year_min: int | None,
-    year_max: int | None,
-) -> list[dict[str, Any]]:
-    q = query.strip().lower()
-    out: list[dict[str, Any]] = []
-    for doc in docs:
-        if license_filter != "All" and doc.get("license_class") != license_filter:
-            continue
-        yr = doc.get("publication_year")
-        if year_min is not None and (yr is None or yr < year_min):
-            continue
-        if year_max is not None and (yr is None or yr > year_max):
-            continue
-        if q:
-            haystack = " ".join(
-                [
-                    str(doc.get("title") or ""),
-                    " ".join(doc.get("authors") or []),
-                    str(doc.get("doi") or ""),
-                    str(doc.get("source") or ""),
-                ]
-            ).lower()
-            if q not in haystack:
-                continue
-        out.append(doc)
-    return out
+def _theme_meta_map() -> dict[str, tuple[str, str]]:
+    """Map theme id -> (label, color) from landing_content.yaml."""
+    themes = load_landing_content().get("themes") or []
+    return {
+        str(t["id"]): (str(t.get("label") or t["id"]), str(t.get("color") or "#2f6b3a"))
+        for t in themes
+        if isinstance(t, dict) and t.get("id")
+    }
 
 
 def render_corpus_browser(
@@ -72,12 +50,32 @@ def render_corpus_browser(
         "and DOI links only."
     )
 
-    col_q, col_lic, col_ymin, col_ymax = st.columns([3, 1.5, 1, 1])
+    theme_meta = _theme_meta_map()
+    theme_labels = {k: v[0] for k, v in theme_meta.items()}
+
+    col_q, col_theme, col_lic, col_ymin, col_ymax = st.columns([2.5, 1.5, 1.4, 0.9, 0.9])
     with col_q:
         search_q = st.text_input(
             "Filter by title, author, DOI, or theme",
             placeholder="e.g. almond, GREET, Rule 4103, Culumber...",
             key="corpus_search_q",
+        )
+    with col_theme:
+        present_themes = sorted(
+            {str(d.get("theme") or "").strip() for d in documents if d.get("theme")}
+        )
+        theme_options = ["All", *present_themes]
+        if present_themes and any(not d.get("theme") for d in documents):
+            theme_options.append("__untagged__")
+        theme_choice = st.selectbox(
+            "Theme",
+            options=theme_options,
+            format_func=lambda k: (
+                "All themes"
+                if k == "All"
+                else ("Untagged" if k == "__untagged__" else theme_labels.get(k, k))
+            ),
+            key="corpus_theme_filter",
         )
     with col_lic:
         present_licenses = sorted({str(d.get("license_class") or "unknown") for d in documents})
@@ -98,12 +96,14 @@ def render_corpus_browser(
             "To year", min_value=1990, max_value=2030, value=None, step=1, key="corpus_ymax"
         )
 
-    filtered = _filter_documents(
+    filtered = filter_corpus_documents(
         documents,
         query=search_q,
         license_filter=lic_choice,
+        theme_filter=theme_choice,
         year_min=int(y_min) if y_min is not None else None,
         year_max=int(y_max) if y_max is not None else None,
+        theme_labels=theme_labels,
     )
     st.caption(f"Showing **{len(filtered)}** of **{len(documents)}** indexed documents")
 
@@ -124,6 +124,9 @@ def render_corpus_browser(
             title = doc.get("title") or "Untitled"
             year = doc.get("publication_year") or "n.d."
             pill = license_pill_html(doc.get("license_class"))
+            doc_theme = doc.get("theme")
+            t_label, t_color = theme_meta.get(str(doc_theme or ""), (None, None))
+            t_pill = theme_pill_html(doc_theme, label=t_label, color=t_color)
             chunks = doc.get("chunk_count") or 0
             selected = st.session_state.selected_doc_id == doc_id
 
@@ -137,7 +140,7 @@ def render_corpus_browser(
                         html.escape(b) for b in [author_str, f"{chunks} chunks"] if b
                     )
                     st.markdown(
-                        f'{pill} <span style="color:#64748b;font-size:0.8rem;margin-left:6px;">'
+                        f'{pill}{t_pill} <span style="color:#64748b;font-size:0.8rem;margin-left:6px;">'
                         f"{meta_bits}</span>",
                         unsafe_allow_html=True,
                     )
@@ -165,12 +168,15 @@ def render_corpus_browser(
             title = detail.get("title") or "Untitled"
             st.subheader(title)
             pill = license_pill_html(detail.get("license_class"))
+            det_theme = detail.get("theme")
+            dt_label, dt_color = theme_meta.get(str(det_theme or ""), (None, None))
+            det_t_pill = theme_pill_html(det_theme, label=dt_label, color=dt_color)
             yr = detail.get("publication_year") or "n.d."
             pages = detail.get("page_count")
             chunks_n = detail.get("chunk_count") or 0
             page_str = f"{pages} pages &middot; " if pages else ""
             st.markdown(
-                f'{pill} <span style="color:#475569;font-size:0.85rem;margin-left:6px;">'
+                f'{pill}{det_t_pill} <span style="color:#475569;font-size:0.85rem;margin-left:6px;">'
                 f"<strong>{yr}</strong> &middot; {page_str}{chunks_n} passages</span>",
                 unsafe_allow_html=True,
             )

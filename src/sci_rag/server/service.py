@@ -177,6 +177,7 @@ class RagService:
         page_size: int = 20,
         search: str | None = None,
         source: str | None = None,
+        theme: str | None = None,
         license_class: str | None = None,
     ) -> tuple[list[Document], int]:
         conditions: list[ColumnElement[bool]] = []
@@ -184,6 +185,8 @@ class RagService:
             conditions.append(Document.title.ilike(f"%{search}%"))
         if source:
             conditions.append(Document.source == source)
+        if theme:
+            conditions.append(Document.theme == theme)
         if license_class:
             conditions.append(Document.license_class == license_class)
         async with self.session_factory() as session:

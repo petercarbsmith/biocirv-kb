@@ -60,29 +60,29 @@ def render_kg_explorer_html(
   html, body {{
     margin: 0; padding: 0; height: 100%; overflow: hidden;
     font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: #18222c; color: #f4f7f9; font-size: 13px;
+    background: #ffffff; color: #1c2b22; font-size: 13px;
   }}
   .app {{ display: flex; flex-direction: column; height: 100vh; }}
   .topbar {{
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 8px; padding: 8px 12px; background: #22303d; border-bottom: 1px solid #3a556a;
+    gap: 8px; padding: 8px 12px; background: #f6f8f5; border-bottom: 1px solid #dbe3dc;
   }}
   .title-group {{ display: flex; align-items: center; gap: 10px; }}
-  .title {{ font-weight: 600; font-size: 14px; }}
+  .title {{ font-weight: 700; font-size: 14px; color: #1c2b22; }}
   .pill {{
     font-size: 11px; padding: 2px 8px; border-radius: 999px;
-    background: #2e4254; color: #a2c4d4; font-family: ui-monospace, monospace;
+    background: #ffffff; border: 1px solid #dbe3dc; color: #5d6f64; font-family: ui-monospace, monospace;
   }}
   .controls {{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }}
   input, select, button {{
     font-size: 12px; padding: 5px 8px; border-radius: 6px;
-    border: 1px solid #3a556a; background: #18222c; color: #f4f7f9;
+    border: 1px solid #dbe3dc; background: #ffffff; color: #1c2b22;
   }}
   input {{ width: 175px; }}
   select {{ max-width: 195px; }}
-  button {{ cursor: pointer; background: #2e4254; }}
-  button:hover {{ background: #3a556a; }}
-  button.active {{ background: #2f6b3a; border-color: #669f2a; }}
+  button {{ cursor: pointer; background: #ffffff; }}
+  button:hover {{ background: #eef5ee; border-color: #2f6b3a; }}
+  button.active {{ background: #2f6b3a; border-color: #2f6b3a; color: #ffffff; }}
   .story-wrap {{
     background: #f6f8f5; color: #1c2b22; padding: 10px 12px 12px;
     border-bottom: 1px solid #d5d7da;
@@ -119,66 +119,66 @@ def render_kg_explorer_html(
   }}
   .typebar {{
     display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 6px 12px;
-    background: #22303d; border-bottom: 1px solid #3a556a;
+    background: #f6f8f5; border-bottom: 1px solid #dbe3dc;
   }}
   .type-act {{
     font-size: 11px; padding: 2px 7px; border-radius: 6px;
-    background: #18222c; border: 1px solid #456e87; color: #a2c4d4;
+    background: #ffffff; border: 1px solid #cbd5ce; color: #415247;
   }}
   .type-btn {{
     display: inline-flex; align-items: center; gap: 5px;
     padding: 2px 8px; border-radius: 999px; font-size: 11px;
-    background: #18222c; border: 1px solid #3a556a; color: #e8f0f4;
+    background: #ffffff; border: 1px solid #dbe3dc; color: #1c2b22;
     cursor: pointer; transition: opacity 0.15s;
   }}
   .dot {{ width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }}
-  .main {{ flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }}
-  .canvas-wrap {{ flex: 1; position: relative; min-width: 0; height: 100%; }}
+  .main {{ flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; background: #ffffff; }}
+  .canvas-wrap {{ flex: 1; position: relative; min-width: 0; height: 100%; background: #ffffff; }}
   canvas {{ display: block; width: 100%; height: 100%; cursor: grab; }}
   canvas:active {{ cursor: grabbing; }}
   .hint {{
     position: absolute; bottom: 10px; left: 10px; pointer-events: none;
-    background: rgba(30, 41, 59, 0.9); border: 1px solid #334155;
-    border-radius: 6px; padding: 4px 8px; font-size: 11px; color: #94a3b8;
+    background: rgba(246, 248, 245, 0.94); border: 1px solid #dbe3dc;
+    border-radius: 6px; padding: 4px 8px; font-size: 11px; color: #5d6f64;
   }}
   .tooltip {{
     display: none; position: absolute; z-index: 20; pointer-events: none;
-    background: #1e293b; border: 1px solid #475569; border-radius: 6px;
-    padding: 6px 9px; font-size: 12px; max-width: 240px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+    background: #ffffff; border: 1px solid #dbe3dc; border-radius: 8px;
+    padding: 6px 9px; font-size: 12px; max-width: 240px; color: #1c2b22;
+    box-shadow: 0 4px 14px rgba(28, 43, 34, 0.12);
   }}
   .inspector {{
-    width: 300px; flex-shrink: 0; background: #22303d; border-left: 1px solid #3a556a;
+    width: 300px; flex-shrink: 0; background: #fafbfa; border-left: 1px solid #dbe3dc;
     display: flex; flex-direction: column; min-height: 0;
   }}
   .inspector-hdr {{
-    padding: 8px 12px; border-bottom: 1px solid #3a556a;
+    padding: 8px 12px; border-bottom: 1px solid #dbe3dc; background: #f6f8f5;
     display: flex; align-items: center; justify-content: space-between;
-    font-size: 11px; font-weight: 600; text-transform: uppercase; color: #a2c4d4;
+    font-size: 11px; font-weight: 700; text-transform: uppercase; color: #5d6f64;
   }}
-  .link-btn {{ background: none; border: none; color: #36bffa; font-size: 11px; padding: 0; }}
+  .link-btn {{ background: none; border: none; color: #2f6b3a; font-size: 11px; font-weight: 600; padding: 0; }}
   .link-btn:hover {{ background: none; text-decoration: underline; }}
-  .inspector-body {{ flex: 1; overflow-y: auto; padding: 12px; font-size: 12px; line-height: 1.45; }}
+  .inspector-body {{ flex: 1; overflow-y: auto; padding: 12px; font-size: 12px; line-height: 1.45; color: #1c2b22; }}
   .hub-btn {{
     width: 100%; text-align: left; display: flex; align-items: center; justify-content: space-between;
-    gap: 8px; padding: 5px 7px; margin-bottom: 3px; border: none; border-radius: 5px;
-    background: transparent; color: #e8f0f4;
+    gap: 8px; padding: 5px 7px; margin-bottom: 3px; border: none; border-radius: 6px;
+    background: transparent; color: #1c2b22;
   }}
-  .hub-btn:hover {{ background: #2e4254; }}
+  .hub-btn:hover {{ background: #eef5ee; }}
   .hub-name {{ display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
-  .muted {{ color: #a2c4d4; }}
+  .muted {{ color: #5d6f64; }}
   .mono {{ font-family: ui-monospace, monospace; }}
   .card {{
-    background: #18222c; border: 1px solid #3a556a; border-radius: 6px;
+    background: #ffffff; border: 1px solid #dbe3dc; border-radius: 8px;
     padding: 8px; margin: 8px 0;
   }}
   .tour-card {{
-    background: #18222c; border: 1px solid #669f2a; border-radius: 8px;
-    padding: 9px 10px; margin: 0 0 10px 0;
+    background: #ffffff; border: 1.5px solid #2f6b3a; border-radius: 8px;
+    padding: 9px 10px; margin: 0 0 10px 0; box-shadow: 0 2px 8px rgba(47, 107, 58, 0.08);
   }}
   .tour-nav {{ display: flex; gap: 6px; margin-top: 8px; }}
   .tour-nav button {{ flex: 1; }}
-  .section-title {{ font-weight: 600; margin: 10px 0 5px; padding-top: 8px; border-top: 1px solid #3a556a; }}
+  .section-title {{ font-weight: 700; margin: 10px 0 5px; padding-top: 8px; border-top: 1px solid #dbe3dc; color: #1c2b22; }}
   .badge {{
     display: inline-block; padding: 2px 7px; border-radius: 999px;
     font-size: 11px; font-weight: 600; color: #ffffff;
@@ -487,7 +487,7 @@ function selectNode(n) {{
       <div style="font-size:14px;font-weight:600;">${{esc(n.label)}}</div>
       <span class="badge" style="background:${{TYPE_COLORS[n.type] || '#666'}}">${{esc(n.type)}}</span>
     </div>
-    <div class="mono muted" style="margin-bottom:8px;">Degree: <strong style="color:#f1f5f9">${{n.degree}}</strong> · Docs: <strong style="color:#f1f5f9">${{n.docs}}</strong></div>
+    <div class="mono muted" style="margin-bottom:8px;">Degree: <strong style="color:#1c2b22">${{n.degree}}</strong> · Docs: <strong style="color:#1c2b22">${{n.docs}}</strong></div>
     <p style="margin:0 0 8px;">${{esc(descText)}}</p>
   `;
   if (comm) {{
@@ -621,15 +621,15 @@ function draw() {{
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
-    ctx.strokeStyle = inFocus && focusIdx >= 0 ? "#cbd5e1" : "#475569";
-    ctx.globalAlpha = inFocus ? (focusIdx >= 0 ? 0.65 : 0.24) : 0.04;
+    ctx.strokeStyle = inFocus && focusIdx >= 0 ? "#475569" : "#94a3b8";
+    ctx.globalAlpha = inFocus ? (focusIdx >= 0 ? 0.65 : 0.28) : 0.06;
     ctx.lineWidth = Math.max(0.6, Math.min(3.2, 0.4 + Math.log1p(e.w) * 0.65)) / Math.sqrt(cam.k);
     ctx.stroke();
     if (focusIdx >= 0 && inFocus) {{
       ctx.save();
       ctx.globalAlpha = 0.85;
       ctx.font = `${{9.5 / Math.sqrt(cam.k)}}px sans-serif`;
-      ctx.fillStyle = "#94a3b8";
+      ctx.fillStyle = "#5d6f64";
       ctx.textAlign = "center";
       ctx.fillText(e.rel, (a.x + b.x) / 2, (a.y + b.y) / 2 - 2);
       ctx.restore();
@@ -644,16 +644,16 @@ function draw() {{
     ctx.beginPath();
     ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
     ctx.fillStyle = nodeColor(n);
-    ctx.globalAlpha = inFocus ? 0.92 : 0.14;
+    ctx.globalAlpha = inFocus ? 0.92 : 0.16;
     ctx.fill();
-    ctx.lineWidth = (n.idx === selectedIdx || hitSearch ? 2.4 : 1) / cam.k;
-    ctx.strokeStyle = n.idx === selectedIdx || hitSearch ? "#f8fafc" : "#0f172a";
-    ctx.globalAlpha = inFocus ? 0.95 : 0.14;
+    ctx.lineWidth = (n.idx === selectedIdx || hitSearch ? 2.4 : 1.2) / cam.k;
+    ctx.strokeStyle = n.idx === selectedIdx || hitSearch ? "#1c2b22" : "#ffffff";
+    ctx.globalAlpha = inFocus ? 0.95 : 0.16;
     ctx.stroke();
 
     if (showBridges && n.bridge >= BRIDGE_MIN) {{
       ctx.save();
-      ctx.strokeStyle = "#ffffff";
+      ctx.strokeStyle = "#1c2b22";
       ctx.lineWidth = 1.6 / cam.k;
       ctx.setLineDash([3 / cam.k, 2 / cam.k]);
       ctx.beginPath();
@@ -665,8 +665,8 @@ function draw() {{
     const showLabel = n.degree >= 85 || n.idx === selectedIdx || n.idx === hoveredIdx || hitSearch || (focusNb && focusNb.has(n.idx)) || (showBridges && n.bridge >= BRIDGE_MIN && n.degree > 25) || cam.k > 1.45;
     if (showLabel) {{
       ctx.font = `${{(n.idx === selectedIdx ? 12 : 10.5) / Math.pow(cam.k, 0.35)}}px sans-serif`;
-      ctx.fillStyle = "#f1f5f9";
-      ctx.globalAlpha = inFocus ? 0.95 : 0.12;
+      ctx.fillStyle = "#1c2b22";
+      ctx.globalAlpha = inFocus ? 0.95 : 0.15;
       ctx.textAlign = "center";
       ctx.fillText(n.label, n.x, n.y + n.r + 11 / Math.pow(cam.k, 0.35));
     }}

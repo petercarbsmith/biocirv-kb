@@ -135,7 +135,7 @@ Known retracted documents are excluded from answers by default. The flag comes f
 
 ### GET /v1/documents and GET /v1/documents/{id}
 
-The corpus catalog (scope `corpus:read`): paginated summaries with title, source, license class, authors, and counts. Filters: `search` (title substring), `source`, `license_class`. The detail view adds the formatted citation, source ref, and chunk previews.
+The corpus catalog (scope `corpus:read`): paginated summaries with title, source, theme, license class, authors, and counts. Filters: `search` (title substring), `source`, `theme`, `license_class`. The detail view adds the formatted citation, source ref, and chunk previews.
 
 ### GET /v1/status, GET /health, GET /v1/corpus-manifest
 

@@ -41,6 +41,15 @@ class QueryClassSpec(BaseModel):
     hyde_instruction: str = ""
 
 
+class ThemeSpec(BaseModel):
+    """A high-level corpus theme used to organize documents and exploration."""
+
+    name: str
+    label: str = ""
+    color: str = ""
+    description: str = ""
+
+
 class RerankerTuning(BaseModel):
     """The post-fusion rerank stage. Off until an ablation earns it a place.
 
@@ -190,6 +199,7 @@ class DomainConfig(BaseModel):
     entity_types: list[EntityTypeSpec] = Field(default_factory=list)
     relation_types: list[RelationTypeSpec] = Field(default_factory=list)
     query_classes: list[QueryClassSpec] = Field(default_factory=list)
+    themes: list[ThemeSpec] = Field(default_factory=list)
     retrieval: RetrievalTuning = Field(default_factory=RetrievalTuning)
     compression: CompressionTuning = Field(
         default_factory=CompressionTuning,
@@ -217,6 +227,10 @@ class DomainProfile:
     @property
     def relation_type_names(self) -> list[str]:
         return [r.name for r in self.config.relation_types]
+
+    @property
+    def theme_names(self) -> list[str]:
+        return [t.name for t in self.config.themes]
 
     def prompt(self, template_name: str) -> Template:
         path = self.directory / "prompts" / f"{template_name}.md"

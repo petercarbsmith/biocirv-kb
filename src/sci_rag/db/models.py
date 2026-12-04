@@ -67,6 +67,8 @@ class Document(Base):
     # A first-class column rather than a key in ``extra``: journal is a
     # retrieval filter, and filters belong in indexed columns, not JSONB.
     journal: Mapped[str | None] = mapped_column(Text)
+    # First-class corpus theme (e.g. "feedstock_supply", "policy_markets_infra").
+    theme: Mapped[str | None] = mapped_column(Text)
     formatted_citation: Mapped[str | None] = mapped_column(Text)
 
     # Redistribution rights, fail-closed: anything we cannot show is "unknown"
@@ -93,6 +95,7 @@ class Document(Base):
         Index("ix_documents_source", "source"),
         Index("ix_documents_license_class", "license_class"),
         Index("ix_documents_journal", "journal"),
+        Index("ix_documents_theme", "theme"),
         Index("ix_documents_publication_year", "publication_year"),
     )
 

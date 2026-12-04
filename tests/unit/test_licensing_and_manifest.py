@@ -61,3 +61,64 @@ def test_discover_folder_finds_supported_files_only(tmp_path: Path) -> None:
     names = sorted(e.path.name for e in entries)
     assert names == ["a.txt", "b.md", "d.pdf"]
     assert all(e.source == "demo" for e in entries)
+
+
+def test_manifest_and_domain_themes(tmp_path: Path) -> None:
+    from pydantic import ValidationError
+
+    from sci_rag.cli.doctor import _manifest_check, _ontology_coherence_check
+    from sci_rag.domain import DomainConfig, EntityTypeSpec, ThemeSpec, load_domain
+
+    domain_dir = tmp_path / "domain"
+    domain_dir.mkdir()
+    (domain_dir / "domain.yaml").write_text(
+        "name: test-domain\n"
+        "themes:\n"
+        "  - name: alpha\n"
+        "    label: Alpha\n"
+        '    color: "#112233"\n'
+        "  - name: beta\n"
+        "    label: Beta\n",
+        encoding="utf-8",
+    )
+    domain = load_domain(domain_dir)
+    assert domain.theme_names == ["alpha", "beta"]
+
+    dup_cfg = DomainConfig(
+        name="dup",
+        entity_types=[EntityTypeSpec(name=f"E{i}") for i in range(4)],
+        themes=[ThemeSpec(name="alpha"), ThemeSpec(name="alpha")],
+    )
+    dup_check = _ontology_coherence_check(dup_cfg)
+    assert dup_check.status == "fail"
+    assert "theme 'alpha'" in dup_check.detail
+
+    doc = tmp_path / "paper.txt"
+    doc.write_text("almond shells")
+    manifest = tmp_path / "corpus.jsonl"
+    manifest.write_text(
+        json.dumps({"path": "paper.txt", "license_class": "public", "theme": "  alpha  "})
+        + "\n"
+        + json.dumps({"path": "paper.txt", "license_class": "public", "theme": "   "})
+        + "\n"
+    )
+    entries = load_manifest(manifest)
+    assert entries[0].theme == "alpha"
+    assert entries[1].theme is None
+
+    ok_manifest = _manifest_check(manifest, known_themes={"alpha", "beta"})
+    assert ok_manifest is not None and ok_manifest.status == "ok"
+
+    typo_manifest = tmp_path / "typo.jsonl"
+    typo_manifest.write_text(
+        json.dumps({"path": "paper.txt", "license_class": "public", "theme": "alpa"}) + "\n"
+    )
+    warn_manifest = _manifest_check(typo_manifest, known_themes={"alpha", "beta"})
+    assert warn_manifest is not None and warn_manifest.status == "warn"
+    assert "alpa" in warn_manifest.detail
+
+    for bad_theme in [["alpha"], 123, True]:
+        bad_manifest = tmp_path / "bad.jsonl"
+        bad_manifest.write_text(json.dumps({"path": "paper.txt", "theme": bad_theme}) + "\n")
+        with pytest.raises(ValidationError):
+            load_manifest(bad_manifest)

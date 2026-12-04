@@ -77,6 +77,7 @@ async def test_agent_smoke_every_tool(service, demo_compression_enabled) -> None
 
     document = _payload(await mcp.call_tool("get_document", {"document_id": top["document_id"]}))
     assert document["title"].startswith("Colusa Basin")
+    assert "theme" in document
     assert document["chunks"]
 
     citation_graph = _payload(

@@ -225,6 +225,7 @@ class DocumentSummary(BaseModel):
     id: str
     title: str
     source: str
+    theme: str | None = None
     license_class: str
     authors: list[str]
     publication_year: int | None

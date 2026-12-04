@@ -45,6 +45,7 @@ def _make_doc(doc_id: str, license_class: str) -> Any:
         id=doc_id,
         title=f"Doc {doc_id}",
         source="campaign:test",
+        theme=None,
         source_ref=f"https://doi.org/10.1000/{doc_id}",
         license_class=license_class,
         authors=["Author A"],

@@ -703,6 +703,24 @@ def license_pill_html(license_class: str | None) -> str:
     )
 
 
+def theme_pill_html(
+    theme: str | None,
+    *,
+    label: str | None = None,
+    color: str | None = None,
+) -> str:
+    """Render an HTML pill badge for a document theme, or empty string when untagged."""
+    cleaned = (theme or "").strip()
+    if not cleaned:
+        return ""
+    display = label or cleaned.replace("_", " ").title()
+    accent = color if (color and color.startswith("#")) else "#2f6b3a"
+    return (
+        f'<span class="lic-pill" style="background:{accent}18;color:{accent};'
+        f'border:1px solid {accent}55;margin-left:4px;">{html.escape(display)}</span>'
+    )
+
+
 def hero_header_html(
     status_data: dict[str, Any] | None = None,
     *,

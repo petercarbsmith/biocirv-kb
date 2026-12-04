@@ -27,6 +27,7 @@ EXPECTED = {
         "publication_year",
         "doi",
         "journal",
+        "theme",
         "formatted_citation",
         "license_class",
         "license_source",

@@ -39,6 +39,7 @@ from explore_state import (  # noqa: E402
     consume_pending_prompt,
     doc_ask_allowed,
     doc_ask_state,
+    filter_corpus_documents,
     finalize_assistant_message,
     normalize_prompt,
     on_theme_question,
@@ -47,7 +48,7 @@ from explore_state import (  # noqa: E402
 )
 from kg_explorer import load_kg_snapshot, render_kg_explorer_html  # noqa: E402
 from landing_content import landing_stats, load_landing_content  # noqa: E402
-from styles import APP_CSS, about_footer_html, hero_header_html  # noqa: E402
+from styles import APP_CSS, about_footer_html, hero_header_html, theme_pill_html  # noqa: E402
 
 
 def test_parse_sse_lines_handles_events_and_comments() -> None:
@@ -451,6 +452,49 @@ def test_no_hardcoded_mockup_placeholders_in_app_python() -> None:
         text = py_file.read_text(encoding="utf-8")
         assert "DOC_ENTS" not in text, f"Mockup placeholder DOC_ENTS found in {py_file.name}"
         assert "Sample passage" not in text, f"Mockup text found in {py_file.name}"
+
+
+def test_corpus_theme_filter_and_theme_pill_html() -> None:
+    docs = [
+        {
+            "id": "1",
+            "title": "Almond Supply",
+            "license_class": "public",
+            "theme": "feedstock_supply",
+            "publication_year": 2025,
+        },
+        {
+            "id": "2",
+            "title": "Rule 4103",
+            "license_class": "public",
+            "theme": "policy_markets_infra",
+            "publication_year": 2024,
+        },
+        {
+            "id": "3",
+            "title": "Untagged Report",
+            "license_class": "public",
+            "theme": None,
+            "publication_year": 2023,
+        },
+    ]
+    labels = {
+        "feedstock_supply": "Feedstock supply",
+        "policy_markets_infra": "Policy, markets & infrastructure",
+    }
+    by_theme = filter_corpus_documents(docs, theme_filter="feedstock_supply", theme_labels=labels)
+    assert [d["id"] for d in by_theme] == ["1"]
+
+    untagged = filter_corpus_documents(docs, theme_filter="__untagged__", theme_labels=labels)
+    assert [d["id"] for d in untagged] == ["3"]
+
+    by_label = filter_corpus_documents(docs, query="infrastructure", theme_labels=labels)
+    assert [d["id"] for d in by_label] == ["2"]
+
+    assert theme_pill_html(None) == ""
+    pill = theme_pill_html("feedstock_supply", label="Feedstock <supply>", color="#669f2a")
+    assert "Feedstock &lt;supply&gt;" in pill
+    assert "#669f2a" in pill
 
 
 def test_build_history_payload_filters_interrupted_scope_and_bounds_turns() -> None:

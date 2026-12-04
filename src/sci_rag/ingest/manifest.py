@@ -41,6 +41,15 @@ class CorpusEntry(BaseModel):
     license_class: str = "unknown"
     license_source: str | None = None
     source: str = "local"
+    theme: str | None = None
+
+    @field_validator("theme", mode="after")
+    @classmethod
+    def _normalize_theme(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
     @field_validator("license_class", mode="before")
     @classmethod

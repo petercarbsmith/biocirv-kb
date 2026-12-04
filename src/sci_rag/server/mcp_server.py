@@ -206,6 +206,7 @@ def build_mcp_server(
             "doi": document.doi,
             "citation": document.formatted_citation,
             "source": document.source,
+            "theme": document.theme,
             "source_ref": document.source_ref,
             "license_class": document.license_class,
             "chunk_count": document.chunk_count,
