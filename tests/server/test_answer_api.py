@@ -200,3 +200,28 @@ async def test_query_max_per_document_emits_diversify_trace_and_zero_disables_ca
     )
     assert uncapped.status_code == 200
     assert not any(t["stage"] == "diversify" for t in uncapped.json()["traces"])
+
+
+async def test_answer_audience_level_validation_and_echo(client) -> None:  # type: ignore[no-untyped-def]
+    res = await client.post(
+        "/v1/answer",
+        json={
+            "query": "What is rice straw?",
+            "audience": "practitioner",
+            "stream": False,
+            "profile": "interactive",
+        },
+    )
+    assert res.status_code == 200
+    assert res.json()["audience"] == "practitioner"
+
+    bad = await client.post(
+        "/v1/answer",
+        json={
+            "query": "What is rice straw?",
+            "audience": "invalid_level",
+            "stream": False,
+            "profile": "interactive",
+        },
+    )
+    assert bad.status_code == 422

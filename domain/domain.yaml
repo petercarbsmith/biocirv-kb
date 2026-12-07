@@ -228,6 +228,25 @@ compression:
   max_tokens_per_chunk: 160
 answer:
   mode: synthesis
+  audience: plain
+  audiences:
+    plain: >-
+      Audience: general reader. Lead with a clear plain-language takeaway before
+      details. Avoid unnecessary jargon; when a technical term, chemical, or acronym from
+      the sources is needed (such as lignin, torrefaction, or LCFS), briefly define it in
+      parentheses. Keep cited numbers and units accurate and add brief context for what
+      they mean, without inventing analogies or mechanisms not stated in the sources.
+    practitioner: >-
+      Audience: grower, industry practitioner, or policymaker. Use standard circular
+      bioeconomy and agricultural terms without textbook definitions, while briefly
+      unpacking lab-specific or chemical acronyms. Emphasize practical
+      trade-offs, feasibility, costs, yields, logistics, and California regulatory context
+      grounded in the sources.
+    technical: >-
+      Audience: domain scientist or engineer. Write with full technical precision using
+      exact biochemical, process, analytical protocol, TEA/LCA, and regulatory terminology
+      from the sources. Preserve full quantitative detail, units, operating conditions,
+      and system boundaries without simplifying.
   strict:
     top_k: 8
     max_per_document: null

@@ -307,6 +307,35 @@ async def test_synthesis_prompt_enforces_refusal_and_conversion_factor_rules() -
     assert "only exact SI or US unit definitions" in synth_prompt
 
 
+async def test_audience_instructions_resolve_default_and_override_across_modes() -> None:
+    """Audience presets inject tailored framing into strict and synthesis prompts."""
+    domain = load_domain(REPO_ROOT / "domain")
+    assert domain.config.answer.audience == "plain"
+    retriever = _StubRetriever(domain, [_chunk("c1", "doc1", "Almond Study")])
+    llm = MockLLM(responses=["Plain [1].", "Practitioner [1].", "Technical [1]."])
+    engine = AnswerEngine(
+        settings=Settings(_env_file=None),
+        retriever=retriever,  # type: ignore[arg-type]
+        llm=llm,
+    )
+
+    # Omitting audience uses the BioCirV domain default ('plain').
+    plain_res = await engine.answer("What is torrefaction?", mode="synthesis")
+    assert plain_res.audience == "plain"
+    assert "general reader" in llm.calls[0]["prompt"]
+    assert "$AUDIENCE_INSTRUCTIONS" not in llm.calls[0]["prompt"]
+
+    # Explicit practitioner override in strict mode.
+    pract_res = await engine.answer("What is torrefaction?", mode="strict", audience="practitioner")
+    assert pract_res.audience == "practitioner"
+    assert "grower, industry practitioner, or policymaker" in llm.calls[1]["prompt"]
+
+    # Explicit technical override in synthesis mode.
+    tech_res = await engine.answer("What is torrefaction?", mode="synthesis", audience="technical")
+    assert tech_res.audience == "technical"
+    assert "domain scientist or engineer" in llm.calls[2]["prompt"]
+
+
 async def test_rewrite_uses_consistent_extraction_role_and_never_drifts_to_answer_role(
     monkeypatch: Any,
 ) -> None:

@@ -89,12 +89,19 @@ async def test_mcp_answer_question_forwards_mode_and_reports_resolved_mode() -> 
     mcp, _tools = build_mcp_server(_CapturingService())  # type: ignore[arg-type]
     result = await mcp.call_tool(
         "answer_question",
-        {"query": "compare pathways", "mode": "synthesis", "top_k": 12},
+        {
+            "query": "compare pathways",
+            "mode": "synthesis",
+            "audience": "plain",
+            "top_k": 12,
+        },
     )
     assert not result.is_error, result.content
     payload = json.loads(result.content[0].text)
     assert payload["mode"] == "synthesis"
+    assert payload["audience"] == "plain"
     assert captured["mode"] == "synthesis"
+    assert captured["audience"] == "plain"
     assert captured["top_k"] == 12
 
 
@@ -155,8 +162,14 @@ async def test_citation_excerpt_and_metadata_survive_rest_and_mcp_serialization(
         },
     ]
     events = [
-        AnswerEvent(type="retrieval_started", data={"profile": "deep", "mode": "synthesis"}),
-        AnswerEvent(type="generation_started", data={"model": "mock", "mode": "synthesis"}),
+        AnswerEvent(
+            type="retrieval_started",
+            data={"profile": "deep", "mode": "synthesis", "audience": "practitioner"},
+        ),
+        AnswerEvent(
+            type="generation_started",
+            data={"model": "mock", "mode": "synthesis", "audience": "practitioner"},
+        ),
         AnswerEvent(type="delta", data={"text": "Fact A [1] and Fact B [2]."}),
         AnswerEvent(type="citations", data={"citations": citations_payload}),
         AnswerEvent(type="done", data={"finish_reason": "stop"}),
@@ -167,6 +180,7 @@ async def test_citation_excerpt_and_metadata_survive_rest_and_mcp_serialization(
     mcp_res = await mcp.call_tool("answer_question", {"query": "lignin"})
     assert not mcp_res.is_error, mcp_res.content
     mcp_payload = json.loads(mcp_res.content[0].text)
+    assert mcp_payload["audience"] == "practitioner"
     assert mcp_payload["citations"][0]["excerpt"] == "Almond shells contain 28% lignin."
     assert mcp_payload["citations"][0]["doi"] == "10.1000/open.1"
     assert mcp_payload["citations"][0]["source_ref"] == "https://example.org/open"
@@ -179,6 +193,7 @@ async def test_citation_excerpt_and_metadata_survive_rest_and_mcp_serialization(
             yield ev
 
     rest_res = await _collect(_aiter(), request_id="req-1")
+    assert rest_res.audience == "practitioner"
     assert len(rest_res.citations) == 2
     assert rest_res.citations[0].excerpt == "Almond shells contain 28% lignin."
     assert rest_res.citations[0].doi == "10.1000/open.1"

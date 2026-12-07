@@ -25,7 +25,7 @@ from sci_rag.db.models import (
     KgEntity,
     KgRelationship,
 )
-from sci_rag.domain import AnswerMode
+from sci_rag.domain import AnswerMode, AudienceLevel
 from sci_rag.retrieve import RetrievalResult, RetrievalScope, Retriever
 from sci_rag.server.errors import ApiError
 
@@ -135,6 +135,7 @@ class RagService:
         profile: str = "deep",
         top_k: int | None = None,
         mode: AnswerMode | None = None,
+        audience: AudienceLevel | None = None,
         max_per_document: int | None = None,
         history: Sequence[ConversationTurn] | None = None,
         max_tokens: int = 8192,
@@ -153,6 +154,7 @@ class RagService:
             profile=profile,
             limit=top_k,
             mode=mode,
+            audience=audience,
             max_per_document=max_per_document,
             history=history,
             max_tokens=max_tokens,

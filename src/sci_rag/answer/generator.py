@@ -30,7 +30,7 @@ from typing import Any
 import structlog
 
 from sci_rag.config import Settings, get_settings
-from sci_rag.domain import AnswerMode, AnswerTuning, DomainProfile
+from sci_rag.domain import AnswerMode, AnswerTuning, AudienceLevel, DomainProfile
 from sci_rag.ingest.tokens import count_tokens
 from sci_rag.llm import LLMClient, get_llm
 from sci_rag.retrieve import RetrievalResult, RetrievalScope, Retriever
@@ -116,6 +116,7 @@ _FALLBACK_SYNTHESIS_TEMPLATE = Template(
     "disagree or use different system boundaries, state both and cite each. End with a brief "
     '"Evidence gaps" section (a few short bullets) whenever part of the question is not covered '
     "by the retrieved sources.\n\n"
+    "$AUDIENCE_INSTRUCTIONS\n\n"
     "Sources:\n\n$SOURCES\n\nQuestion: $QUERY\n"
 )
 
@@ -149,6 +150,7 @@ class AnswerResult:
     retrieval: RetrievalResult
     model: str
     mode: AnswerMode = "strict"
+    audience: AudienceLevel = "technical"
     standalone_query: str | None = None
     prompt_retrieval: RetrievalResult | None = None
     prompt_tokens_before: int = 0
@@ -234,6 +236,12 @@ class AnswerEngine:
             effective_cap = mode_cfg.max_per_document
         return effective_mode, effective_limit, effective_cap
 
+    def resolve_audience(self, audience: AudienceLevel | None = None) -> AudienceLevel:
+        """Resolve effective reader technical level for a request."""
+        if audience is not None:
+            return audience
+        return self._answer_tuning().audience
+
     async def answer(
         self,
         query: str,
@@ -241,6 +249,7 @@ class AnswerEngine:
         profile: str = "deep",
         limit: int | None = None,
         mode: AnswerMode | None = None,
+        audience: AudienceLevel | None = None,
         max_per_document: int | None = None,
         history: Sequence[ConversationTurn] | None = None,
         scope: RetrievalScope | None = None,
@@ -253,6 +262,7 @@ class AnswerEngine:
             profile=profile,
             limit=limit,
             mode=mode,
+            audience=audience,
             max_per_document=max_per_document,
             history=history,
             scope=scope,
@@ -268,6 +278,7 @@ class AnswerEngine:
         resolved_mode, _, _ = self.resolve_params(
             mode=mode, limit=limit, max_per_document=max_per_document
         )
+        resolved_audience = self.resolve_audience(audience)
         standalone_query: str | None = None
         prompt_tokens_before = 0
         prompt_tokens_after = 0
@@ -283,6 +294,7 @@ class AnswerEngine:
             elif event.type == "generation_started":
                 model = event.data["model"]
                 resolved_mode = event.data.get("mode", resolved_mode)
+                resolved_audience = event.data.get("audience", resolved_audience)
             elif event.type == "compression_done":
                 prompt_retrieval = event.data["_result"]
                 prompt_tokens_before = event.data["prompt_tokens_before"]
@@ -302,6 +314,7 @@ class AnswerEngine:
             retrieval=retrieval,
             model=model,
             mode=resolved_mode,
+            audience=resolved_audience,
             standalone_query=standalone_query,
             prompt_retrieval=prompt_retrieval,
             prompt_tokens_before=prompt_tokens_before,
@@ -317,6 +330,7 @@ class AnswerEngine:
         profile: str = "deep",
         limit: int | None = None,
         mode: AnswerMode | None = None,
+        audience: AudienceLevel | None = None,
         max_per_document: int | None = None,
         history: Sequence[ConversationTurn] | None = None,
         scope: RetrievalScope | None = None,
@@ -327,11 +341,12 @@ class AnswerEngine:
         effective_mode, effective_limit, effective_cap = self.resolve_params(
             mode=mode, limit=limit, max_per_document=max_per_document
         )
+        effective_audience = self.resolve_audience(audience)
         turns = normalize_history(history)
 
         yield AnswerEvent(
             type="retrieval_started",
-            data={"profile": profile, "mode": effective_mode},
+            data={"profile": profile, "mode": effective_mode, "audience": effective_audience},
         )
         if scope is None:
             scope = RetrievalScope(exclude_retracted=True)
@@ -463,7 +478,9 @@ class AnswerEngine:
         # never injected into the answer prompt, so untrusted or previously
         # scoped assistant prose cannot reach generation without provenance.
         answer_query = retrieval_query
-        raw_prompt = self._render_answer_prompt(answer_query, retrieval, mode=effective_mode)
+        raw_prompt = self._render_answer_prompt(
+            answer_query, retrieval, mode=effective_mode, audience=effective_audience
+        )
         prompt_retrieval = retrieval
         failures = 0
         dropped = 0
@@ -488,7 +505,9 @@ class AnswerEngine:
             failures = compressed.failure_count
             dropped = compressed.dropped_count
 
-        prompt = self._render_answer_prompt(answer_query, prompt_retrieval, mode=effective_mode)
+        prompt = self._render_answer_prompt(
+            answer_query, prompt_retrieval, mode=effective_mode, audience=effective_audience
+        )
         prompt_tokens_before = count_tokens(raw_prompt)
         prompt_tokens_after = count_tokens(prompt)
         yield AnswerEvent(
@@ -534,7 +553,7 @@ class AnswerEngine:
         model = llm.describe()
         yield AnswerEvent(
             type="generation_started",
-            data={"model": model, "mode": effective_mode},
+            data={"model": model, "mode": effective_mode, "audience": effective_audience},
         )
 
         collected: list[str] = []
@@ -591,11 +610,16 @@ class AnswerEngine:
         retrieval: RetrievalResult,
         *,
         mode: AnswerMode = "strict",
+        audience: AudienceLevel | None = None,
     ) -> str:
+        effective_audience = self.resolve_audience(audience)
         slots = {
             "DOMAIN_NAME": self.domain.name,
             "QUERY": query,
             "SOURCES": format_sources(retrieval),
+            "AUDIENCE_INSTRUCTIONS": self._answer_tuning().audience_instructions_for(
+                effective_audience
+            ),
         }
         if mode == "synthesis":
             synthesis_path = self.domain.directory / "prompts" / "answer_synthesis.md"

@@ -100,6 +100,8 @@ each entry.
 | `compression.max_tokens_per_chunk` | int | 160 | Maximum accepted tokens per summary; over-budget output falls back to full text. |
 | `answer` | AnswerTuning | see nested fields | Grounded answer contract and per-mode retrieval defaults. |
 | `answer.mode` | 'strict' \| 'synthesis' | strict | Default answer contract when a request omits mode: strict or synthesis. |
+| `answer.audience` | 'plain' \| 'practitioner' \| 'technical' | technical | Default reader technical level when a request omits audience (`plain`, `practitioner`, or `technical`). |
+| `answer.audiences` | dict[AudienceLevel, str] | built-in defaults | Per-audience presentation instructions injected into the `$AUDIENCE_INSTRUCTIONS` prompt slot without relaxing citation or grounding rules. |
 | `answer.strict` | AnswerModeTuning | see nested fields | Default source budget and per-document cap for strict mode. |
 | `answer.strict.top_k` | int | 8 | Default number of retrieved sources for strict answers. |
 | `answer.strict.max_per_document` | int \| NoneType | unset | Maximum chunks taken from one document in strict mode before overflow backfill (use null in YAML for no cap; requests accept 0 to disable a domain cap). |

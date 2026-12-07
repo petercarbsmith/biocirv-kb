@@ -213,6 +213,7 @@ $ sci-rag answer [OPTIONS] QUERY
 | `--profile` | text | deep | Which retrieval layers run: interactive (vector and keyword, fast), deep (all five), or auto (a router picks per question). |
 | `--limit` | integer range | unset | How many sources to give the model. Omit to use the domain profile's setting. |
 | `--mode` | strict \| synthesis | unset | Answer contract: strict (concise and extractive) or synthesis (cross-source comparison and unit math anchored to citations). Omit for the domain setting. |
+| `--audience` | plain \| practitioner \| technical | unset | Reader technical level: plain (general reader), practitioner (applied/policy/industry), or technical (domain scientist). Omit for the domain setting. |
 | `--max-per-document` | integer range | unset | Maximum chunks taken from a single document (0 disables any domain cap). |
 | `--license` | text | unset | Comma-separated license allowlist (e.g. public,open_commercial). |
 | `--source` | text | unset | Comma-separated source allowlist. |

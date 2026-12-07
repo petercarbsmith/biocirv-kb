@@ -189,6 +189,7 @@ class StreamResult:
     degraded_stages: list[str] = field(default_factory=list)
     profile: str | None = None
     mode: str | None = None
+    audience: str | None = None
     standalone_query: str | None = None
     model: str | None = None
     finish_reason: str | None = None
@@ -272,6 +273,7 @@ def build_answer_payload(
     profile: str,
     top_k: int | None = None,
     mode: str | None = None,
+    audience: str | None = None,
     max_per_document: int | None = None,
     history: list[dict[str, str]] | None = None,
     stream: bool = True,
@@ -284,6 +286,7 @@ def build_answer_payload(
         "profile": profile,
         "top_k": top_k,
         "mode": mode,
+        "audience": audience,
         "max_per_document": max_per_document,
         "history": history if history else None,
         "stream": stream,
@@ -320,6 +323,7 @@ def stream_answer_deltas(
                 if event_name == "retrieval_started":
                     result.profile = data.get("profile") or result.profile
                     result.mode = data.get("mode") or result.mode
+                    result.audience = data.get("audience") or result.audience
                     if on_status:
                         on_status(f"Searching knowledge base ({result.profile or 'auto'})...")
                 elif event_name == "retrieval_done":
@@ -334,6 +338,7 @@ def stream_answer_deltas(
                 elif event_name == "generation_started":
                     result.model = data.get("model")
                     result.mode = data.get("mode") or result.mode
+                    result.audience = data.get("audience") or result.audience
                     if on_status:
                         on_status("Streaming cited answer...")
                 elif event_name == "delta":

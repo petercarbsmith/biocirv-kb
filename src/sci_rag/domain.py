@@ -141,6 +141,29 @@ class CompressionTuning(BaseModel):
 
 
 AnswerMode = Literal["strict", "synthesis"]
+AudienceLevel = Literal["plain", "practitioner", "technical"]
+
+DEFAULT_AUDIENCE_INSTRUCTIONS: dict[AudienceLevel, str] = {
+    "plain": (
+        "Audience: general reader. Lead with a clear plain-language takeaway before details. "
+        "Avoid unnecessary jargon; when a technical term, chemical, or acronym from the sources is "
+        "needed, briefly define it in parentheses. Keep cited numbers and units accurate and add "
+        "brief context for what they mean, without inventing analogies or mechanisms not stated "
+        "in the sources."
+    ),
+    "practitioner": (
+        "Audience: practitioner, policymaker, or industry stakeholder. Use standard field terms "
+        "without textbook definitions, while briefly unpacking lab-specific or chemical "
+        "acronyms. Emphasize practical trade-offs, feasibility, costs, yields, and operational or "
+        "regulatory context grounded in the sources."
+    ),
+    "technical": (
+        "Audience: domain scientist or engineer. Write with full technical precision using exact "
+        "scientific, analytical, process, and regulatory terminology from the sources. Preserve "
+        "full quantitative detail, units, operating conditions, and system boundaries without "
+        "simplifying."
+    ),
+}
 
 
 class AnswerModeTuning(BaseModel):
@@ -180,6 +203,21 @@ class AnswerTuning(BaseModel):
             "unit conversions anchored to numbered citations."
         ),
     )
+    audience: AudienceLevel = Field(
+        default="technical",
+        description=(
+            "Default reader technical level when a request omits audience: 'plain' for "
+            "general readers, 'practitioner' for applied/policy/industry readers, or "
+            "'technical' for domain scientists and engineers."
+        ),
+    )
+    audiences: dict[AudienceLevel, str] = Field(
+        default_factory=lambda: dict(DEFAULT_AUDIENCE_INSTRUCTIONS),
+        description=(
+            "Per-audience presentation instructions injected into the $AUDIENCE_INSTRUCTIONS "
+            "prompt slot. Controls vocabulary and framing without relaxing citation or grounding rules."
+        ),
+    )
     strict: AnswerModeTuning = Field(
         default_factory=AnswerModeTuning,
         description="Default source budget and per-document cap for strict mode.",
@@ -191,6 +229,9 @@ class AnswerTuning(BaseModel):
 
     def tuning_for(self, mode: AnswerMode) -> AnswerModeTuning:
         return self.synthesis if mode == "synthesis" else self.strict
+
+    def audience_instructions_for(self, audience: AudienceLevel) -> str:
+        return self.audiences.get(audience) or DEFAULT_AUDIENCE_INSTRUCTIONS[audience]
 
 
 class DomainConfig(BaseModel):

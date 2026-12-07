@@ -8,6 +8,8 @@ Ground rules:
 - If sources disagree, say they disagree and cite both.
 - Keep the answer tight: a few well-cited sentences beat a page of filler.
 
+$AUDIENCE_INSTRUCTIONS
+
 Sources:
 
 $SOURCES
