@@ -92,7 +92,7 @@ def test_documented_flags_exist() -> None:
     ):
         assert flag in eval_help
     answer_help = _plain(runner.invoke(app, ["answer", "--help"]).output)
-    for flag in ("--mode", "--max-per-document", "--include-retracted"):
+    for flag in ("--mode", "--audience", "--max-per-document", "--include-retracted"):
         assert flag in answer_help
     enrich_help = _plain(runner.invoke(app, ["corpus", "enrich", "--help"]).output)
     for flag in ("--dry-run", "--limit", "--mailto"):
@@ -244,3 +244,31 @@ def test_every_pending_exception_still_describes_a_real_mention() -> None:
         if not any(path[: len(tokens)] == tokens for path in mentioned)
     ]
     assert stale == [], f"remove these exceptions, the documentation no longer says them: {stale}"
+
+
+def test_answer_cli_threads_audience_to_engine(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """`sci-rag answer --audience` passes the typed audience level into AnswerEngine."""
+    from sci_rag.answer import AnswerEvent
+
+    captured: dict[str, object] = {}
+
+    async def _noop_check_db() -> None:
+        return None
+
+    class _FakeEngine:
+        async def answer_stream(self, query: str, **kwargs: object):  # type: ignore[no-untyped-def]
+            captured["query"] = query
+            captured.update(kwargs)
+            yield AnswerEvent(type="delta", data={"text": "Torrefaction heats biomass [1]."})
+            yield AnswerEvent(type="done", data={"finish_reason": "stop"})
+
+    monkeypatch.setattr("sci_rag.cli.main._check_db", _noop_check_db)
+    monkeypatch.setattr("sci_rag.answer.AnswerEngine", _FakeEngine)
+
+    res = runner.invoke(app, ["answer", "What is torrefaction?", "--audience", "practitioner"])
+    assert res.exit_code == 0, res.output
+    assert captured["query"] == "What is torrefaction?"
+    assert captured["audience"] == "practitioner"
+
+    bad = runner.invoke(app, ["answer", "What is torrefaction?", "--audience", "invalid"])
+    assert bad.exit_code != 0

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from typing import get_args
 
 from fastapi import APIRouter, Request
 from sse_starlette.sse import EventSourceResponse, ServerSentEvent
@@ -46,6 +47,7 @@ from sci_rag.server.schemas import (
 from sci_rag.server.service import RagService
 
 router = APIRouter(tags=["answers"])
+_AUDIENCE_LEVELS = get_args(AudienceLevel)
 
 
 def _public_data(event: AnswerEvent) -> dict:
@@ -124,7 +126,7 @@ async def _collect(events: AsyncIterator[AnswerEvent], request_id: str) -> Answe
         elif event.type == "retrieval_started":
             if event.data.get("mode") in ("strict", "synthesis"):
                 mode = event.data["mode"]
-            if event.data.get("audience") in ("plain", "practitioner", "technical"):
+            if event.data.get("audience") in _AUDIENCE_LEVELS:
                 audience = event.data["audience"]
         elif event.type == "retrieval_done":
             _items, traces = result_to_models(event.data["_result"])
@@ -135,7 +137,7 @@ async def _collect(events: AsyncIterator[AnswerEvent], request_id: str) -> Answe
             model = event.data["model"]
             if event.data.get("mode") in ("strict", "synthesis"):
                 mode = event.data["mode"]
-            if event.data.get("audience") in ("plain", "practitioner", "technical"):
+            if event.data.get("audience") in _AUDIENCE_LEVELS:
                 audience = event.data["audience"]
         elif event.type == "compression_done":
             prompt_tokens_before = event.data["prompt_tokens_before"]
