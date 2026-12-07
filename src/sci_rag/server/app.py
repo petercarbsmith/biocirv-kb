@@ -106,6 +106,10 @@ def create_app(*, settings: Settings | None = None, service: RagService | None =
     mcp, _tools = build_mcp_server(service, require_auth_context=True)
     mcp_app = mcp.streamable_http_app(
         streamable_http_path="/",
+        # Stateless HTTP ensures every request runs inside the caller's own
+        # AuthContext (no cross-caller session inheritance) and works across
+        # multi-instance deployments such as Cloud Run without sticky sessions.
+        stateless_http=True,
         # The API-key layer above is the access control; DNS-rebinding
         # protection would reject the arbitrary Host headers seen behind
         # Cloud Run and other proxies, so it stays off here.

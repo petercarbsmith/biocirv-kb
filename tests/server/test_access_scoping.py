@@ -99,13 +99,19 @@ async def _seed_tiered_corpus(embedder) -> dict[str, str]:  # type: ignore[no-un
         db.add_all([c_open, c_restricted, c_internal])
         await db.flush()
 
-        # Citations: ext_open cites internal_memo; internal_memo cites ext_open.
+        # Citations: ext_open cites internal_memo and an unresolved external DOI;
+        # internal_memo cites ext_open.
         db.add_all(
             [
                 DocumentCitation(
                     citing_document_id=ext_open.id,
                     cited_document_id=internal_memo.id,
                     cited_doi="10.1000/internal-memo",
+                ),
+                DocumentCitation(
+                    citing_document_id=ext_open.id,
+                    cited_document_id=None,
+                    cited_doi="10.1000/external-unresolved",
                 ),
                 DocumentCitation(
                     citing_document_id=internal_memo.id,
@@ -338,8 +344,8 @@ async def test_mcp_entity_description_redaction_and_scope_enforcement(service, l
         )
         assert rels_hidden["found"] is False
 
-        # Citations on ext_open must hide internal_memo (id, title, and DOI) from both
-        # resolved references and cited_by.
+        # Citations on ext_open must completely omit internal_memo (no resolved=False,
+        # doi=None existence oracle) while preserving genuinely unresolved references.
         cites = _mcp_payload(
             await mcp.call_tool("get_citations", {"document_id": ids["ext_open_id"]})
         )
@@ -348,7 +354,7 @@ async def test_mcp_entity_description_redaction_and_scope_enforcement(service, l
         assert cites["references"][0]["resolved"] is False
         assert cites["references"][0]["document_id"] is None
         assert cites["references"][0]["title"] is None
-        assert cites["references"][0]["doi"] is None
+        assert cites["references"][0]["doi"] == "10.1000/external-unresolved"
 
         # B1-2: Internal-only alias on mixed-tier entity must NOT be discoverable externally.
         res_alias = _mcp_payload(
@@ -384,6 +390,14 @@ async def test_mcp_entity_description_redaction_and_scope_enforcement(service, l
             await mcp.call_tool("get_entity_relationships", {"entity_name": "almond shell"})
         )
         assert len(rels_int["relationships"]) == 3
+        cites_int = _mcp_payload(
+            await mcp.call_tool("get_citations", {"document_id": ids["ext_open_id"]})
+        )
+        assert len(cites_int["references"]) == 2
+        assert any(
+            r["document_id"] == ids["internal_id"] and r["resolved"]
+            for r in cites_int["references"]
+        )
     finally:
         current_auth_context.reset(tok_int)
 
@@ -478,3 +492,70 @@ async def test_reingest_restricts_visibility_but_never_widens(
     async with session_scope() as db:
         doc = await db.get(Document, doc_id)
         assert doc is not None and doc.visibility == "internal"
+
+
+def _parse_mcp_http_json(resp: httpx.Response) -> dict:  # type: ignore[type-arg]
+    """Extract the JSON-RPC payload from either JSON or SSE streamable HTTP responses."""
+    ctype = resp.headers.get("content-type", "")
+    if "text/event-stream" in ctype:
+        for line in resp.text.splitlines():
+            if line.startswith("data: "):
+                return json.loads(line[len("data: ") :])
+        raise AssertionError(f"No SSE data line in response: {resp.text!r}")
+    return resp.json()
+
+
+async def test_mcp_http_isolates_auth_context_across_callers(
+    database, clean_tables, local_embedder
+) -> None:  # type: ignore[no-untyped-def]
+    """Each /mcp/ HTTP request runs under its own AuthContext (no cross-caller session bleed)."""
+    await _seed_tiered_corpus(local_embedder)
+    settings = Settings(
+        api_keys=json.dumps(
+            {
+                "internal-key": {
+                    "scopes": ["retrieval:query", "retrieval:answer", "corpus:read"],
+                    "allowed_visibilities": ["external", "internal"],
+                    "allowed_license_classes": ["public", "open_oa", "restricted", "unknown"],
+                },
+                "external-key": {
+                    "scopes": ["retrieval:query", "retrieval:answer", "corpus:read"],
+                    "allowed_visibilities": ["external"],
+                    "allowed_license_classes": ["public", "open_oa"],
+                },
+            }
+        )
+    )
+    app = create_app(settings=settings)
+    mcp_headers = {"Accept": "application/json, text/event-stream"}
+    call_payload = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "list_sources", "arguments": {}},
+    }
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # 1. Internal caller invokes list_sources over real /mcp/ HTTP and sees internal_memos.
+            r_int = await client.post(
+                "/mcp/",
+                headers={**mcp_headers, "X-API-Key": "internal-key"},
+                json=call_payload,
+            )
+            assert r_int.status_code == 200, r_int.text
+            int_rpc = _parse_mcp_http_json(r_int)
+            int_data = json.loads(int_rpc["result"]["content"][0]["text"])
+            assert "internal_memos" in int_data["sources"]
+
+            # 2. External caller invokes list_sources (even replaying any session header)
+            #    and MUST NOT inherit the internal caller's AuthContext.
+            ext_headers = {**mcp_headers, "X-API-Key": "external-key"}
+            if "mcp-session-id" in r_int.headers:
+                ext_headers["mcp-session-id"] = r_int.headers["mcp-session-id"]
+            r_ext = await client.post("/mcp/", headers=ext_headers, json=call_payload)
+            assert r_ext.status_code == 200, r_ext.text
+            ext_rpc = _parse_mcp_http_json(r_ext)
+            ext_data = json.loads(ext_rpc["result"]["content"][0]["text"])
+            assert "internal_memos" not in ext_data["sources"]

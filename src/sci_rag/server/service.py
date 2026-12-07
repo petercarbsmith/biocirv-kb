@@ -318,16 +318,19 @@ class RagService:
                 and allowed_vis is not None
                 and target.visibility.strip().lower() not in allowed_vis
             )
-            visible_target = None if target_hidden else target
+            if target_hidden:
+                # Omit resolved references pointing at visibility-hidden corpus
+                # targets completely: returning resolved=False with doi=None
+                # would distinguish them from genuine unresolved references and
+                # leak the existence of internal documents.
+                continue
             formatted_refs.append(
                 {
-                    "document_id": visible_target.id if visible_target else None,
-                    "title": visible_target.title if visible_target else None,
-                    # Hide DOI when a resolved corpus target is visibility-hidden so
-                    # internal document DOIs never leak through external citations.
-                    "doi": None if target_hidden else row.cited_doi,
+                    "document_id": target.id if target else None,
+                    "title": target.title if target else None,
+                    "doi": row.cited_doi,
                     "source": row.source,
-                    "resolved": visible_target is not None,
+                    "resolved": target is not None,
                 }
             )
         return {
