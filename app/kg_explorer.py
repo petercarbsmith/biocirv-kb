@@ -190,6 +190,11 @@ def render_kg_explorer_html(
   }}
   .tour-nav {{ display: flex; gap: 6px; margin-top: 8px; }}
   .tour-nav button {{ flex: 1; }}
+  .draft-btn {{
+    width: 100%; margin: 2px 0 8px; padding: 6px 10px; font-weight: 600;
+    background: #2f6b3a; border: 1px solid #2f6b3a; color: #ffffff; border-radius: 7px;
+  }}
+  .draft-btn:hover {{ background: #24562e; border-color: #24562e; color: #ffffff; }}
   .section-title {{ font-weight: 700; margin: 10px 0 5px; padding-top: 8px; border-top: 1px solid #dbe3dc; color: #1c2b22; }}
   .badge {{
     display: inline-block; padding: 2px 7px; border-radius: 999px;
@@ -503,6 +508,7 @@ function selectNode(n) {{
     </div>
     <div class="mono muted" style="margin-bottom:8px;">Degree: <strong style="color:#1c2b22">${{n.degree}}</strong> · Docs: <strong style="color:#1c2b22">${{n.docs}}</strong></div>
     <p style="margin:0 0 8px;">${{esc(descText)}}</p>
+    <button id="btn-draft-entity" class="draft-btn" title="Copy a starter question into the chat input above so you can edit before sending">Draft question in chat &uarr;</button>
   `;
   if (comm) {{
     const commDesc = SUPPRESS_DESC
@@ -526,6 +532,37 @@ function selectNode(n) {{
   }}
   inspectorBody.innerHTML = html;
   inspectorBody.scrollTop = 0;
+  const draftBtn = document.getElementById("btn-draft-entity");
+  if (draftBtn) {{
+    draftBtn.addEventListener("click", () => {{
+      const prompt = `What does the knowledge base say about ${{n.label}}?`;
+      let filled = false;
+      try {{
+        const doc = window.parent.document;
+        const ta = doc.querySelector('[data-testid="stForm"] textarea');
+        if (ta) {{
+          const setter = Object.getOwnPropertyDescriptor(
+            window.parent.HTMLTextAreaElement.prototype,
+            "value"
+          ).set;
+          setter.call(ta, prompt);
+          ta.dispatchEvent(new Event("input", {{ bubbles: true }}));
+          const anchor = doc.getElementById("ask-form-anchor");
+          if (anchor) anchor.scrollIntoView({{ behavior: "smooth", block: "start" }});
+          ta.focus({{ preventScroll: true }});
+          ta.setSelectionRange(prompt.length, prompt.length);
+          filled = true;
+        }}
+      }} catch (_) {{}}
+      if (filled) {{
+        draftBtn.textContent = "Drafted in chat box above \u2191";
+      }} else if (navigator.clipboard && navigator.clipboard.writeText) {{
+        navigator.clipboard.writeText(prompt).then(() => {{
+          draftBtn.textContent = "Copied prompt - paste above \u2191";
+        }}).catch(() => {{}});
+      }}
+    }});
+  }}
   bindJumps();
   draw();
 }}
