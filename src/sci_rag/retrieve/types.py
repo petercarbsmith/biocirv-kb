@@ -38,6 +38,7 @@ class RetrievalScope:
     """
 
     license_classes: tuple[str, ...] | None = None
+    visibilities: tuple[str, ...] | None = None
     sources: tuple[str, ...] | None = None
     exclude_document_ids: tuple[str, ...] = ()
 
@@ -56,7 +57,9 @@ class RetrievalScope:
     exclude_retracted: bool = False
 
     def denies_all(self) -> bool:
-        return self.license_classes is not None and len(self.license_classes) == 0
+        return (self.license_classes is not None and len(self.license_classes) == 0) or (
+            self.visibilities is not None and len(self.visibilities) == 0
+        )
 
     def is_unrestricted(self) -> bool:
         """True only when nothing is filtered at all.
@@ -69,6 +72,7 @@ class RetrievalScope:
         """
         return (
             self.license_classes is None
+            and self.visibilities is None
             and self.sources is None
             and not self.exclude_document_ids
             and self.year_min is None
@@ -85,6 +89,8 @@ def scope_conditions(scope: RetrievalScope) -> list[ColumnElement[bool]]:
     conditions: list[ColumnElement[bool]] = []
     if scope.license_classes is not None:
         conditions.append(Document.license_class.in_(scope.license_classes))
+    if scope.visibilities is not None:
+        conditions.append(Document.visibility.in_(scope.visibilities))
     if scope.sources is not None:
         conditions.append(Document.source.in_(scope.sources))
     if scope.exclude_document_ids:

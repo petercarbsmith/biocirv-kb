@@ -154,6 +154,7 @@ MANIFEST_DESCRIPTIONS = {
     "url": "Where the document came from, for the citation.",
     "license_class": "Redistribution rights: `public`, `open_commercial`, `open_noncommercial`, `restricted`, or `unknown`. Never drafted; `unknown` is excluded from any request that restricts rights.",
     "license_source": "The sentence or signal the license class was based on, kept as evidence.",
+    "visibility": "Confidentiality tier orthogonal to copyright: `external` (default for published literature) or `internal` (existence-hidden from external callers).",
     "source": "Your own grouping label, such as `journal_papers` or `agency_reports`. Becomes a retrieval filter.",
     "theme": "Optional subject theme identifier (matching `domain.yaml` `themes[].name`) used to group and filter documents.",
 }

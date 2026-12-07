@@ -21,15 +21,41 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
 from mcp.server import MCPServer
-from sqlalchemy import case, func, or_, select, text
+from mcp.server.mcpserver.exceptions import ToolError
 
 import sci_rag
-from sci_rag.db.models import KgEntity, KgRelationship
+from sci_rag.server.auth import AuthContext, current_auth_context
 from sci_rag.server.service import RagService
+
+
+def _require_mcp_auth(scope: str, *, require_context: bool = False) -> AuthContext | None:
+    """Return active AuthContext (if running behind HTTP/OAuth auth) and verify scope.
+
+    When ``require_context`` is True (set by ``create_app`` for HTTP-mounted MCP),
+    a missing ``AuthContext`` fails closed instead of falling back to unrestricted.
+    """
+    ctx = current_auth_context.get()
+    if ctx is None:
+        if require_context:
+            raise ToolError("Authentication required: missing caller context.")
+        return None
+    if not ctx.has_scope(scope):
+        raise ToolError(f"Insufficient scope: this tool requires {scope!r}.")
+    return ctx
+
+
+def _effective_ceilings(
+    auth: AuthContext | None, requested_licenses: list[str] | None = None
+) -> tuple[list[str] | None, list[str] | None]:
+    if auth is None:
+        return requested_licenses, None
+    return auth.resolve_license_classes(requested_licenses), auth.resolve_visibilities()
 
 
 def build_mcp_server(
     service: RagService,
+    *,
+    require_auth_context: bool = False,
 ) -> tuple[MCPServer, dict[str, Callable[..., Awaitable[Any]]]]:
     """Build the MCP server plus a plain dict of the tool callables.
 
@@ -74,12 +100,15 @@ def build_mcp_server(
         fact. Set max_per_document (1..20) to cap repeats from any single
         document before overflow backfill, or 0/omit for no cap.
         """
+        auth = _require_mcp_auth("retrieval:query", require_context=require_auth_context)
+        effective_licenses, effective_visibilities = _effective_ceilings(auth, license_classes)
         bounded_cap = max(0, min(max_per_document, 20)) if max_per_document is not None else None
         result = await service.retrieve(
             query,
             profile="deep" if deep else "interactive",
             top_k=max(1, min(top_k, 50)),
-            license_classes=license_classes,
+            license_classes=effective_licenses,
+            visibilities=effective_visibilities,
             year_min=year_min,
             year_max=year_max,
             journals=journals,
@@ -133,6 +162,8 @@ def build_mcp_server(
         response reports measured prompt-token counts and any full-text
         fallbacks.
         """
+        auth = _require_mcp_auth("retrieval:answer", require_context=require_auth_context)
+        effective_licenses, effective_visibilities = _effective_ceilings(auth, license_classes)
         text_parts: list[str] = []
         citations: list[dict[str, Any]] = []
         degraded_stages: list[str] = []
@@ -148,7 +179,9 @@ def build_mcp_server(
             mode=mode,
             audience=audience,
             max_per_document=bounded_cap,
-            license_classes=license_classes,
+            license_classes=effective_licenses,
+            visibilities=effective_visibilities,
+            api_key_override=auth.llm_api_key if auth is not None else None,
             include_compression=include_compression,
         ):
             if event.type == "delta":
@@ -201,10 +234,16 @@ def build_mcp_server(
         the first chunks of its text. Pass ``license_classes`` to withhold
         chunk previews for documents outside that allowlist.
         """
-        document, chunks = await service.get_document(document_id, license_classes=license_classes)
+        auth = _require_mcp_auth("corpus:read", require_context=require_auth_context)
+        effective_licenses, effective_visibilities = _effective_ceilings(auth, license_classes)
+        document, chunks = await service.get_document(
+            document_id,
+            license_classes=effective_licenses,
+            visibilities=effective_visibilities,
+        )
         allowed_set = (
-            {lc.strip().lower() for lc in license_classes if lc.strip()}
-            if license_classes is not None
+            {lc.strip().lower() for lc in effective_licenses if lc.strip()}
+            if effective_licenses is not None
             else None
         )
         previews_restricted = (
@@ -245,37 +284,16 @@ def build_mcp_server(
         entity type; corpus_stats does not list types, but the domain's
         ontology does and unknown types simply return nothing.
         """
-        limit = max(1, min(limit, 100))
-        conditions = [
-            KgEntity.canonical_entity_id.is_(None),
-            or_(
-                KgEntity.name.ilike(f"%{name_contains}%"),
-                func.array_to_string(KgEntity.aliases, " ").ilike(f"%{name_contains}%"),
-            ),
-        ]
-        if entity_type:
-            conditions.append(KgEntity.entity_type == entity_type)
-        async with service.session_factory() as session:
-            rows = (
-                (
-                    await session.execute(
-                        select(KgEntity).where(*conditions).order_by(KgEntity.name).limit(limit)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-        return {
-            "entities": [
-                {
-                    "name": entity.name,
-                    "type": entity.entity_type,
-                    "description": entity.description,
-                    "evidence_chunk_count": len(entity.chunk_ids or []),
-                }
-                for entity in rows
-            ]
-        }
+        auth = _require_mcp_auth("retrieval:query", require_context=require_auth_context)
+        effective_licenses, effective_visibilities = _effective_ceilings(auth)
+        entities = await service.search_entities(
+            name_contains,
+            entity_type=entity_type,
+            limit=limit,
+            visibilities=effective_visibilities,
+            license_classes=effective_licenses,
+        )
+        return {"entities": entities}
 
     async def get_citations(document_id: str) -> dict[str, Any]:
         """Inspect a document's references and the corpus documents that cite it.
@@ -284,7 +302,9 @@ def build_mcp_server(
         direction. Resolved references include corpus document titles and ids;
         unresolved Crossref DOI pointers remain visible with resolved=false.
         """
-        return await service.get_citations(document_id)
+        auth = _require_mcp_auth("corpus:read", require_context=require_auth_context)
+        _, effective_visibilities = _effective_ceilings(auth)
+        return await service.get_citations(document_id, visibilities=effective_visibilities)
 
     async def get_entity_relationships(entity_name: str) -> dict[str, Any]:
         """Show every stated relationship of one entity, with evidence quotes.
@@ -293,90 +313,13 @@ def build_mcp_server(
         one call showing rice straw CONVERTED_BY anaerobic digestion, with
         the sentence that says so. Names are matched case-insensitively.
         """
-        async with service.session_factory() as session:
-            entity = (
-                await session.execute(
-                    select(KgEntity)
-                    .where(
-                        or_(
-                            func.lower(KgEntity.name) == entity_name.lower(),
-                            text(
-                                "EXISTS (SELECT 1 FROM unnest(kg_entities.aliases) alias "
-                                "WHERE lower(alias) = lower(:entity_name))"
-                            ).bindparams(entity_name=entity_name),
-                        )
-                    )
-                    .order_by(
-                        case(
-                            (func.lower(KgEntity.name) == entity_name.lower(), 0),
-                            else_=1,
-                        ),
-                        KgEntity.canonical_entity_id.is_not(None),
-                        KgEntity.id,
-                    )
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if entity is None:
-                return {
-                    "entity": entity_name,
-                    "found": False,
-                    "hint": "Try search_entities to find the canonical name.",
-                }
-            seen_ids: set[str] = set()
-            while entity.canonical_entity_id is not None:
-                if entity.id in seen_ids:
-                    return {
-                        "entity": entity_name,
-                        "found": False,
-                        "hint": "Entity canonicalization cycle detected; run sci-rag doctor.",
-                    }
-                seen_ids.add(entity.id)
-                canonical = await session.get(KgEntity, entity.canonical_entity_id)
-                if canonical is None:
-                    return {
-                        "entity": entity_name,
-                        "found": False,
-                        "hint": "Canonical entity is missing; run sci-rag doctor.",
-                    }
-                entity = canonical
-            edges = (
-                (
-                    await session.execute(
-                        select(KgRelationship).where(
-                            or_(
-                                KgRelationship.source_entity_id == entity.id,
-                                KgRelationship.target_entity_id == entity.id,
-                            )
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            ids = {e.source_entity_id for e in edges} | {e.target_entity_id for e in edges}
-            names = {
-                row.id: row.name
-                for row in (
-                    await session.execute(select(KgEntity).where(KgEntity.id.in_(ids)))
-                ).scalars()
-            }
-        return {
-            "entity": entity.name,
-            "found": True,
-            "type": entity.entity_type,
-            "relationships": [
-                {
-                    "statement": (
-                        f"{names.get(edge.source_entity_id, '?')} {edge.relation_type} "
-                        f"{names.get(edge.target_entity_id, '?')}"
-                    ),
-                    "evidence": edge.evidence,
-                    "chunk_id": edge.chunk_id,
-                }
-                for edge in edges
-            ],
-        }
+        auth = _require_mcp_auth("retrieval:query", require_context=require_auth_context)
+        effective_licenses, effective_visibilities = _effective_ceilings(auth)
+        return await service.get_entity_relationships(
+            entity_name,
+            visibilities=effective_visibilities,
+            license_classes=effective_licenses,
+        )
 
     async def list_sources() -> dict[str, Any]:
         """List the corpus's document sources with counts and license classes.
@@ -385,7 +328,9 @@ def build_mcp_server(
         example "county_reports" vs "extension_notes") before filtering a
         search by source or license.
         """
-        stats = await service.stats()
+        auth = _require_mcp_auth("corpus:read", require_context=require_auth_context)
+        _, effective_visibilities = _effective_ceilings(auth)
+        stats = await service.stats(visibilities=effective_visibilities)
         return {
             "sources": stats["sources"],
             "license_classes": stats["license_classes"],
@@ -399,7 +344,9 @@ def build_mcp_server(
         A fast first call to judge whether this knowledge base is worth
         querying for a given topic, and to detect an empty or stale corpus.
         """
-        stats = await service.stats()
+        auth = _require_mcp_auth("corpus:read", require_context=require_auth_context)
+        _, effective_visibilities = _effective_ceilings(auth)
+        stats = await service.stats(visibilities=effective_visibilities)
         return {"domain": service.domain.name, **stats}
 
     tools: dict[str, Callable[..., Awaitable[Any]]] = {

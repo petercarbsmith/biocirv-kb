@@ -28,6 +28,7 @@ from sci_rag.server.auth import (
     AuthBackend,
     api_key_from_headers,
     build_auth_backend,
+    current_auth_context,
 )
 from sci_rag.server.errors import (
     ApiError,
@@ -90,7 +91,11 @@ class _BearerAuthASGI:
             response = problem_response(exc.status, exc.code, exc.title, exc.detail, exc.headers)
             await response(scope, receive, send)
             return
-        await self.app(scope, receive, send)
+        ctx_token = current_auth_context.set(context)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            current_auth_context.reset(ctx_token)
 
 
 def create_app(*, settings: Settings | None = None, service: RagService | None = None) -> FastAPI:
@@ -98,7 +103,7 @@ def create_app(*, settings: Settings | None = None, service: RagService | None =
     service = service or RagService(settings=settings)
     auth_backend = build_auth_backend(settings.api_keys, cors_origins=settings.cors_origins)
 
-    mcp, _tools = build_mcp_server(service)
+    mcp, _tools = build_mcp_server(service, require_auth_context=True)
     mcp_app = mcp.streamable_http_app(
         streamable_http_path="/",
         # The API-key layer above is the access control; DNS-rebinding

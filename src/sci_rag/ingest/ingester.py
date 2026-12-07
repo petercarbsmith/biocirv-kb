@@ -133,6 +133,15 @@ async def _ingest_one(
                 if entry.theme is not None and existing_doc.theme != entry.theme:
                     existing_doc.theme = entry.theme
                     detail = f"{detail}; updated theme to {entry.theme!r}"
+                if entry.visibility != existing_doc.visibility:
+                    if entry.visibility == "internal":
+                        existing_doc.visibility = "internal"
+                        detail = f"{detail}; restricted visibility to 'internal'"
+                    else:
+                        detail = (
+                            f"{detail}; kept existing visibility {existing_doc.visibility!r} "
+                            "(refusing to widen on duplicate re-ingest)"
+                        )
                 return IngestOutcome(
                     path=path_str,
                     status="skipped_duplicate",
@@ -155,6 +164,7 @@ async def _ingest_one(
                 license_class=entry.license_class,
                 license_source=entry.license_source
                 or ("manifest" if entry.license_class != "unknown" else None),
+                visibility=entry.visibility,
                 content_hash=digest,
                 page_count=parsed.page_count,
                 chunk_count=len(drafts),
