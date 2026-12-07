@@ -10,6 +10,17 @@ MAX_QUERY_CHARS = 2000
 PRIMARY_VIEW = "Explore & Ask"
 CORPUS_VIEW = "Corpus Browser"
 DEFAULT_REPO_URL = "https://github.com/petercarbsmith/biocirv-kb"
+_TRUTHY_FLAGS = frozenset({"1", "true", "yes", "on"})
+
+
+def parse_bool_flag(raw: str | None, *, default: bool = False) -> bool:
+    """Parse an environment or secret boolean flag, failing closed on empty/unknown values."""
+    if raw is None:
+        return default
+    cleaned = raw.strip().lower()
+    if not cleaned:
+        return default
+    return cleaned in _TRUTHY_FLAGS
 
 
 def view_labels(*, demo_safe: bool = False) -> list[str]:

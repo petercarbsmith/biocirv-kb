@@ -62,10 +62,11 @@ def render_kg_explorer_html(
     font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     background: #ffffff; color: #1c2b22; font-size: 13px;
   }}
-  .app {{ display: flex; flex-direction: column; height: 100vh; }}
+  .app {{ display: flex; flex-direction: column; height: 100%; max-height: 100vh; overflow: hidden; }}
   .topbar {{
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
     gap: 8px; padding: 8px 12px; background: #f6f8f5; border-bottom: 1px solid #dbe3dc;
+    flex-shrink: 0;
   }}
   .title-group {{ display: flex; align-items: center; gap: 10px; }}
   .title {{ font-weight: 700; font-size: 14px; color: #1c2b22; }}
@@ -85,7 +86,7 @@ def render_kg_explorer_html(
   button.active {{ background: #2f6b3a; border-color: #2f6b3a; color: #ffffff; }}
   .story-wrap {{
     background: #f6f8f5; color: #1c2b22; padding: 10px 12px 12px;
-    border-bottom: 1px solid #d5d7da;
+    border-bottom: 1px solid #d5d7da; flex-shrink: 0;
   }}
   .story-wrap.hidden {{ display: none; }}
   .story-hdr {{
@@ -119,7 +120,7 @@ def render_kg_explorer_html(
   }}
   .typebar {{
     display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 6px 12px;
-    background: #f6f8f5; border-bottom: 1px solid #dbe3dc;
+    background: #f6f8f5; border-bottom: 1px solid #dbe3dc; flex-shrink: 0;
   }}
   .type-act {{
     font-size: 11px; padding: 2px 7px; border-radius: 6px;
@@ -148,17 +149,28 @@ def render_kg_explorer_html(
     box-shadow: 0 4px 14px rgba(28, 43, 34, 0.12);
   }}
   .inspector {{
-    width: 300px; flex-shrink: 0; background: #fafbfa; border-left: 1px solid #dbe3dc;
+    width: 300px; flex-shrink: 0; height: 100%; max-height: 100%; overflow: hidden;
+    background: #fafbfa; border-left: 1px solid #dbe3dc;
     display: flex; flex-direction: column; min-height: 0;
   }}
   .inspector-hdr {{
     padding: 8px 12px; border-bottom: 1px solid #dbe3dc; background: #f6f8f5;
-    display: flex; align-items: center; justify-content: space-between;
+    display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
     font-size: 11px; font-weight: 700; text-transform: uppercase; color: #5d6f64;
   }}
   .link-btn {{ background: none; border: none; color: #2f6b3a; font-size: 11px; font-weight: 600; padding: 0; }}
   .link-btn:hover {{ background: none; text-decoration: underline; }}
-  .inspector-body {{ flex: 1; overflow-y: auto; padding: 12px; font-size: 12px; line-height: 1.45; color: #1c2b22; }}
+  .inspector-body {{
+    flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
+    overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+    scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: #b7c8bc #fafbfa;
+    padding: 12px; font-size: 12px; line-height: 1.45; color: #1c2b22;
+    overflow-wrap: anywhere;
+  }}
+  .inspector-body::-webkit-scrollbar {{ width: 7px; }}
+  .inspector-body::-webkit-scrollbar-track {{ background: #fafbfa; }}
+  .inspector-body::-webkit-scrollbar-thumb {{ background: #b7c8bc; border-radius: 999px; }}
+  .inspector-body::-webkit-scrollbar-thumb:hover {{ background: #8fa996; }}
   .hub-btn {{
     width: 100%; text-align: left; display: flex; align-items: center; justify-content: space-between;
     gap: 8px; padding: 5px 7px; margin-bottom: 3px; border: none; border-radius: 6px;
@@ -438,6 +450,7 @@ function activateTourStep(idx) {{
     </div>
   `;
   inspectorBody.insertAdjacentHTML("afterbegin", cardHtml);
+  inspectorBody.scrollTop = 0;
   document.getElementById("tour-prev").addEventListener("click", () => activateTourStep(idx - 1));
   document.getElementById("tour-next").addEventListener("click", () => {{
     if (idx < TOUR_STEPS.length - 1) activateTourStep(idx + 1);
@@ -464,6 +477,7 @@ function renderDefaultInspector() {{
     html += `<button class="hub-btn" data-jump="${{n.idx}}"><span class="hub-name"><span class="dot" style="background:${{nodeColor(n)}}"></span><span>${{esc(n.label)}}</span></span><span class="mono muted">${{n.degree}}</span></button>`;
   }});
   inspectorBody.innerHTML = html;
+  inspectorBody.scrollTop = 0;
   bindJumps();
 }}
 
@@ -511,6 +525,7 @@ function selectNode(n) {{
     }});
   }}
   inspectorBody.innerHTML = html;
+  inspectorBody.scrollTop = 0;
   bindJumps();
   draw();
 }}
@@ -530,6 +545,7 @@ function showCommunityInspector(cid) {{
     html += `<button class="hub-btn" data-jump="${{m.idx}}"><span class="hub-name"><span class="dot" style="background:${{nodeColor(m)}}"></span><span>${{esc(m.label)}}</span></span><span class="mono muted">${{m.degree}}</span></button>`;
   }});
   inspectorBody.innerHTML = html;
+  inspectorBody.scrollTop = 0;
   bindJumps();
 }}
 
@@ -751,6 +767,17 @@ canvas.addEventListener("wheel", (ev) => {{
   ev.preventDefault();
   cam.k = Math.max(0.22, Math.min(4.5, cam.k * (ev.deltaY < 0 ? 1.12 : 0.89)));
   draw();
+}}, {{ passive: false }});
+
+inspectorBody.addEventListener("wheel", (ev) => {{
+  const maxScroll = inspectorBody.scrollHeight - inspectorBody.clientHeight;
+  if (maxScroll <= 0) return;
+  let dy = ev.deltaY;
+  if (ev.deltaMode === 1) dy *= 16;
+  else if (ev.deltaMode === 2) dy *= inspectorBody.clientHeight;
+  ev.preventDefault();
+  ev.stopPropagation();
+  inspectorBody.scrollTop = Math.max(0, Math.min(maxScroll, inspectorBody.scrollTop + dy));
 }}, {{ passive: false }});
 
 document.getElementById("search-input").addEventListener("input", (ev) => {{
