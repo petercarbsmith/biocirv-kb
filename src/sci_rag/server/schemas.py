@@ -135,6 +135,14 @@ class AnswerRequest(BaseModel):
             "default."
         ),
     )
+    audience: Literal["plain", "practitioner", "technical"] | None = Field(
+        None,
+        description=(
+            "Reader technical level: 'plain' for general readers, 'practitioner' for "
+            "applied/policy/industry readers, or 'technical' for domain scientists and engineers. "
+            "Omit for the domain default."
+        ),
+    )
     max_per_document: int | None = Field(
         None,
         ge=0,
@@ -211,6 +219,7 @@ class AnswerResponse(BaseModel):
     answer: str
     model: str
     mode: Literal["strict", "synthesis"]
+    audience: Literal["plain", "practitioner", "technical"] = "technical"
     standalone_query: str | None = None
     citations: list[CitationModel]
     traces: list[StageTraceModel]

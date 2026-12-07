@@ -789,3 +789,62 @@ def test_custom_plant_avatars_and_theme_typography() -> None:
     assert '[class*="css"]' not in APP_CSS
     assert ".cit-tooltip" in APP_CSS
     assert ".ev-rail" in APP_CSS
+
+
+def test_audience_payload_stream_and_finalized_message(monkeypatch: Any) -> None:
+    payload = build_answer_payload(
+        query="What is biochar?",
+        profile="deep",
+        mode="synthesis",
+        audience="plain",
+    )
+    assert payload["audience"] == "plain"
+
+    sse_lines = [
+        "event: retrieval_started",
+        'data: {"profile": "deep", "mode": "synthesis", "audience": "practitioner"}',
+        "",
+        "event: generation_started",
+        'data: {"model": "mock", "mode": "synthesis", "audience": "practitioner"}',
+        "",
+        "event: delta",
+        'data: {"text": "Biochar is charcoal from biomass [1]."}',
+        "",
+        "event: done",
+        'data: {"finish_reason": "stop"}',
+        "",
+    ]
+
+    class _FakeResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_lines(self) -> list[str]:
+            return sse_lines
+
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *_args: Any) -> None:
+            return None
+
+    monkeypatch.setattr("api_client.httpx.stream", lambda *_a, **_kw: _FakeResp())
+    result = StreamResult(profile="deep")
+    chunks = list(
+        stream_answer_deltas(
+            api_url="http://test",
+            api_key="k",
+            payload=payload,
+            result=result,
+        )
+    )
+    assert chunks == ["Biochar is charcoal from biomass [1]."]
+    assert result.audience == "practitioner"
+
+    finalized = finalize_assistant_message(
+        full_text=result.full_text,
+        profile=result.profile,
+        mode=result.mode,
+        audience=result.audience,
+    )
+    assert finalized["audience"] == "practitioner"

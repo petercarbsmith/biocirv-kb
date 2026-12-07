@@ -117,6 +117,12 @@ PROFILE_LABELS = ["Quick", "Deep"]
 PROFILE_MAP = {"Quick": "interactive", "Deep": "deep"}
 ANSWER_MODE_LABELS = ["Synthesis", "Strict"]
 ANSWER_MODE_MAP = {"Synthesis": "synthesis", "Strict": "strict"}
+AUDIENCE_LABELS = ["Plain", "Practitioner", "Technical"]
+AUDIENCE_MAP = {
+    "Plain": "plain",
+    "Practitioner": "practitioner",
+    "Technical": "technical",
+}
 _LANDING_CONTENT = load_landing_content()
 THEMES: list[dict[str, Any]] = list(_LANDING_CONTENT.get("themes") or [])
 TOUR_STEPS: list[dict[str, Any]] = list(_LANDING_CONTENT.get("tour") or [])
@@ -160,6 +166,7 @@ def _render_trace_expander(
     *,
     profile: str | None = None,
     mode: str | None = None,
+    audience: str | None = None,
     model: str | None = None,
 ) -> None:
     if not traces:
@@ -168,7 +175,13 @@ def _render_trace_expander(
     mode_label = mode or "server default"
     meta = " · ".join(
         p
-        for p in [profile, mode_label, f"{total_ms / 1000:.1f}s" if total_ms else None, model]
+        for p in [
+            profile,
+            mode_label,
+            audience,
+            f"{total_ms / 1000:.1f}s" if total_ms else None,
+            model,
+        ]
         if p
     )
     label = f"Retrieval Trace ({meta})" if meta else "Retrieval Trace"
@@ -212,6 +225,7 @@ def _render_assistant_extras(message: dict[str, Any]) -> None:
             traces,
             profile=message.get("profile"),
             mode=message.get("mode"),
+            audience=message.get("audience"),
             model=message.get("model"),
         )
 
@@ -245,6 +259,7 @@ def _execute_query(
     prompt: str,
     api_profile: str,
     answer_mode: str,
+    audience: str,
     year_min: int | None,
     year_max: int | None,
     license_classes: list[str],
@@ -284,6 +299,7 @@ def _execute_query(
         query=prompt,
         profile=api_profile,
         mode=answer_mode,
+        audience=audience,
         history=prior_history,
         stream=not DEMO_SAFE_MODE,
         year_min=year_min,
@@ -334,6 +350,7 @@ def _execute_query(
                         traces=data.get("traces") or [],
                         profile=api_profile,
                         mode=data.get("mode"),
+                        audience=data.get("audience"),
                         standalone_query=data.get("standalone_query"),
                         scope=current_scope,
                         model=data.get("model"),
@@ -410,6 +427,7 @@ def _execute_query(
                     traces=data.get("traces") or [],
                     profile=api_profile,
                     mode=data.get("mode"),
+                    audience=data.get("audience"),
                     standalone_query=data.get("standalone_query"),
                     scope=current_scope,
                     model=data.get("model"),
@@ -449,6 +467,7 @@ def _execute_query(
             traces=result.traces,
             profile=result.profile or api_profile,
             mode=result.mode,
+            audience=result.audience,
             standalone_query=result.standalone_query,
             scope=current_scope,
             model=result.model,
@@ -488,6 +507,8 @@ if "profile_label" not in st.session_state:
     st.session_state.profile_label = "Deep"
 if "answer_mode_label" not in st.session_state:
     st.session_state.answer_mode_label = "Synthesis"
+if "audience_label" not in st.session_state:
+    st.session_state.audience_label = "Plain"
 if "include_restricted" not in st.session_state:
     st.session_state.include_restricted = False
 if "year_min_input" not in st.session_state:
@@ -540,12 +561,16 @@ with tabs[0]:
             )
             st.caption(
                 f"Mode: **{st.session_state.profile_label}** · "
-                f"Style: **{st.session_state.answer_mode_label}** · Scope: **{_cur_scope}**"
+                f"Style: **{st.session_state.answer_mode_label}** · "
+                f"Audience: **{st.session_state.audience_label}** · "
+                f"Scope: **{_cur_scope}**"
             )
         with form_col2:
             submitted = st.form_submit_button("Ask →", type="primary", use_container_width=True)
 
-    ctrl_col1, ctrl_col2, ctrl_col3, ctrl_col4, ctrl_col5 = st.columns([1.2, 1.5, 1.5, 1.3, 1.2])
+    ctrl_col1, ctrl_col2, ctrl_col3, ctrl_col4, ctrl_col5, ctrl_col6 = st.columns(
+        [1.0, 1.3, 1.5, 1.35, 1.2, 1.1]
+    )
     with ctrl_col1:
         profile_label: str = st.radio(
             "Retrieval mode",
@@ -572,7 +597,20 @@ with tabs[0]:
                 "the strict budget."
             ),
         )
-    with ctrl_col3, st.popover("Scope & year filters", use_container_width=True):
+    with ctrl_col3:
+        audience_label: str = st.selectbox(
+            "Audience level",
+            options=AUDIENCE_LABELS,
+            format_func=lambda lvl: f"Audience: {lvl}",
+            label_visibility="collapsed",
+            key="audience_label",
+            help=(
+                "Controls vocabulary and framing without relaxing citations: **Plain** defines "
+                "jargon for general readers; **Practitioner** focuses on applied trade-offs and "
+                "policy; **Technical** preserves full scientific precision."
+            ),
+        )
+    with ctrl_col4, st.popover("Scope & year filters", use_container_width=True):
         include_restricted: bool = st.checkbox(
             "Include institutional (restricted) sources",
             key="include_restricted",
@@ -600,7 +638,7 @@ with tabs[0]:
                 placeholder="Any",
                 key="year_max_input",
             )
-    with ctrl_col4:
+    with ctrl_col5:
         if include_restricted:
             st.markdown(
                 '<div class="scope-pill scope-restricted">Institutional Scope</div>',
@@ -613,7 +651,7 @@ with tabs[0]:
                 unsafe_allow_html=True,
             )
             active_licenses = list(OPEN_LICENSE_CLASSES)
-    with ctrl_col5:
+    with ctrl_col6:
         if st.button("New conversation", use_container_width=True):
             st.session_state.messages = []
             st.rerun()
@@ -634,6 +672,7 @@ with tabs[0]:
                 prompt=active_prompt,
                 api_profile=PROFILE_MAP[profile_label],
                 answer_mode=ANSWER_MODE_MAP[answer_mode_label],
+                audience=AUDIENCE_MAP[audience_label],
                 year_min=int(year_min_input) if year_min_input is not None else None,
                 year_max=int(year_max_input) if year_max_input is not None else None,
                 license_classes=active_licenses,

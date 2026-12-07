@@ -109,6 +109,7 @@ def build_mcp_server(
         query: str,
         top_k: int | None = None,
         mode: Literal["strict", "synthesis"] | None = None,
+        audience: Literal["plain", "practitioner", "technical"] | None = None,
         max_per_document: int | None = None,
         license_classes: list[str] | None = None,
         include_compression: bool | None = None,
@@ -121,13 +122,16 @@ def build_mcp_server(
         Pass ``mode="strict"`` for a concise extractive summary, or
         ``mode="synthesis"`` for cross-source comparisons and transparent
         unit calculations anchored to numbered citations (omit to use the
-        domain default). Pass ``max_per_document`` (1..20) to cap repeats
-        from one document, or ``0`` to disable any domain cap. Multi-turn
-        chat history is REST-only; MCP agents hold multi-turn state directly.
-        This spends LLM tokens; for raw evidence without generation, use
-        search_corpus instead. Set include_compression only to override the
-        domain default; the response reports measured prompt-token counts and
-        any full-text fallbacks.
+        domain default). Pass ``audience`` as ``"plain"``, ``"practitioner"``,
+        or ``"technical"`` to tune vocabulary and framing for the reader
+        without relaxing citation rules (omit to use the domain default).
+        Pass ``max_per_document`` (1..20) to cap repeats from one document,
+        or ``0`` to disable any domain cap. Multi-turn chat history is
+        REST-only; MCP agents hold multi-turn state directly. This spends LLM
+        tokens; for raw evidence without generation, use search_corpus instead.
+        Set include_compression only to override the domain default; the
+        response reports measured prompt-token counts and any full-text
+        fallbacks.
         """
         text_parts: list[str] = []
         citations: list[dict[str, Any]] = []
@@ -135,12 +139,14 @@ def build_mcp_server(
         error: dict[str, Any] | None = None
         compression: dict[str, Any] | None = None
         resolved_mode: str = mode or "strict"
+        resolved_audience: str = audience or "technical"
         bounded_top_k = max(1, min(top_k, 20)) if top_k is not None else None
         bounded_cap = max(0, min(max_per_document, 20)) if max_per_document is not None else None
         async for event in service.answer_stream(
             query,
             top_k=bounded_top_k,
             mode=mode,
+            audience=audience,
             max_per_document=bounded_cap,
             license_classes=license_classes,
             include_compression=include_compression,
@@ -150,11 +156,15 @@ def build_mcp_server(
             elif event.type == "retrieval_started":
                 if event.data.get("mode"):
                     resolved_mode = str(event.data["mode"])
+                if event.data.get("audience"):
+                    resolved_audience = str(event.data["audience"])
             elif event.type == "retrieval_done":
                 degraded_stages = list(event.data.get("degraded_stages", []))
             elif event.type == "generation_started":
                 if event.data.get("mode"):
                     resolved_mode = str(event.data["mode"])
+                if event.data.get("audience"):
+                    resolved_audience = str(event.data["audience"])
             elif event.type == "citations":
                 citations = event.data["citations"]
             elif event.type == "error":
@@ -166,11 +176,13 @@ def build_mcp_server(
                 "error": error,
                 "query": query,
                 "mode": resolved_mode,
+                "audience": resolved_audience,
                 "degraded_stages": degraded_stages,
             }
         return {
             "query": query,
             "mode": resolved_mode,
+            "audience": resolved_audience,
             "answer": "".join(text_parts),
             "citations": [c for c in citations if c["cited"]],
             "all_sources": citations,

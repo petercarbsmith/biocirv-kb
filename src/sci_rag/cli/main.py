@@ -39,6 +39,12 @@ class AnswerModeOption(StrEnum):
     synthesis = "synthesis"
 
 
+class AudienceOption(StrEnum):
+    plain = "plain"
+    practitioner = "practitioner"
+    technical = "technical"
+
+
 app = typer.Typer(
     name="sci-rag",
     help="Retrieval-augmented generation, built around your scientific domain.",
@@ -680,6 +686,14 @@ def answer(
             "comparison and unit math anchored to citations). Omit for the domain setting."
         ),
     ),
+    audience: AudienceOption | None = typer.Option(
+        None,
+        "--audience",
+        help=(
+            "Reader technical level: plain (general reader), practitioner (applied/policy/"
+            "industry), or technical (domain scientist). Omit for the domain setting."
+        ),
+    ),
     max_per_document: int | None = typer.Option(
         None,
         "--max-per-document",
@@ -722,9 +736,10 @@ def answer(
 ) -> None:
     """Answer a question from your documents, with numbered citations. Needs LLM provider credentials."""
     from sci_rag.answer import AnswerEngine
-    from sci_rag.domain import AnswerMode
+    from sci_rag.domain import AnswerMode, AudienceLevel
 
     typed_mode: AnswerMode | None = mode.value if mode is not None else None
+    typed_audience: AudienceLevel | None = audience.value if audience is not None else None
 
     async def run() -> None:
         await _check_db()
@@ -735,6 +750,7 @@ def answer(
             profile=profile,
             limit=limit,
             mode=typed_mode,
+            audience=typed_audience,
             max_per_document=max_per_document,
             scope=_scope(
                 license_classes,
