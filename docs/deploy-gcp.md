@@ -239,9 +239,19 @@ save a new reviewed plan, and resume from the recorded survivors.
 * **Schema changes**: rebuild the image, run `terraform apply` for the new
   revision, then run the ops job once. Migrations are additive Alembic
   revisions; follow the pattern in `migrations/versions/0001_initial.py`.
-* **External license posture**: if the service is public-facing, require
-  clients to pin `license_classes` to `["public", "open_commercial"]`. Create
-  keys whose scope omits `corpus:read` for outsiders.
+* **External license posture**: pin `allowed_visibilities: ["external"]` and
+  `allowed_license_classes: ["public", "open_commercial", "open_noncommercial"]`
+  server-side on any static key or OAuth policy rule shared with external callers.
+* **MCP OAuth 2.1 on Cloud Run**: to let collaborators connect MCP clients by URL
+  with Google sign-in, create a Google OAuth 2.0 Web Application client whose
+  authorized redirect URI is `https://<service-url>/oauth/callback`, publish the
+  consent screen (`openid email` scopes), store `SCI_RAG_OAUTH_CLIENT_SECRET`,
+  `SCI_RAG_OAUTH_JWT_KEYS`, and `SCI_RAG_OAUTH_POLICY` in Secret Manager, run
+  Alembic migrations `0008` and `0009`, and deploy Cloud Run with
+  `--allow-unauthenticated` (`allUsers` invoker) plus a `--max-instances` cap.
+  Cloud Run IAM edge auth must be off so Google's edge does not reject
+  `Authorization: Bearer <sci-rag JWT>` before it reaches the container; keep
+  `SCI_RAG_API_KEYS` mounted if server-to-server frontends use `X-API-Key`.
 * **Teardown**: use the two reviewed saved plans in Step 5. A bare
   `terraform destroy` cannot show whether every protection change was reviewed.
 

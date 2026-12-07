@@ -34,7 +34,7 @@ dependencies = [
   "fastapi>=0.115",
   "uvicorn[standard]>=0.30",
   "sse-starlette>=2.1",
-  "mcp>=2.1",
+  "mcp>=2.3,<2.4",
   "pyjwt>=2.9",
 ]
 
