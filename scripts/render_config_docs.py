@@ -50,6 +50,16 @@ SETTING_DESCRIPTIONS = {
     "server_port": "Port for REST, OpenAPI, and streamable HTTP MCP.",
     "api_keys": "JSON map of bearer key to scopes, rate limit, and optional model-key binding. Unset is open localhost mode.",
     "cors_origins": "Comma-separated origins accepted by the server CORS middleware.",
+    "oauth_issuer_url": "Canonical public base URL of this server when MCP OAuth 2.1 is enabled (for example `https://kb.example.org`).",
+    "oauth_resource_url": "Canonical RFC 8707 resource URL for MCP access tokens; defaults to `<oauth_issuer_url>/mcp`.",
+    "oauth_provider": "Upstream OIDC identity provider preset (`google`).",
+    "oauth_client_id": "OAuth 2.0 Web Application client ID issued by the upstream OIDC provider.",
+    "oauth_client_secret": "OAuth 2.0 Web Application client secret stored in Secret Manager or environment.",
+    "oauth_jwt_keys": "JSON map of `kid` to 32+ byte HS256 signing secret; first key signs, all keys verify for rotation.",
+    "oauth_policy": "Fail-closed JSON access policy mapping verified domains and emails to scopes, visibility, and license ceilings.",
+    "oauth_allowed_redirect_uris": "Optional comma-separated exact `https://` DCR redirect URIs beyond the loopback-only default.",
+    "oauth_access_token_ttl_s": "Lifetime in seconds for minted stateless JWT access tokens.",
+    "oauth_refresh_token_ttl_s": "Lifetime in seconds for rotated PostgreSQL-backed refresh tokens.",
 }
 
 DOMAIN_DESCRIPTIONS = {

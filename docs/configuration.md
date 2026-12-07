@@ -43,6 +43,16 @@ renderer, including commented optional values.
 | `SCI_RAG_SERVER_PORT` | int | 8000 | Port for REST, OpenAPI, and streamable HTTP MCP. |
 | `SCI_RAG_API_KEYS` | str \| NoneType | unset | JSON map of bearer key to scopes, rate limit, and optional model-key binding. Unset is open localhost mode. |
 | `SCI_RAG_CORS_ORIGINS` | str | * | Comma-separated origins accepted by the server CORS middleware. |
+| `SCI_RAG_OAUTH_ISSUER_URL` | str \| NoneType | unset | Canonical public base URL of this server when MCP OAuth 2.1 is enabled (for example `https://kb.example.org`). |
+| `SCI_RAG_OAUTH_RESOURCE_URL` | str \| NoneType | unset | Canonical RFC 8707 resource URL for MCP access tokens; defaults to `<oauth_issuer_url>/mcp`. |
+| `SCI_RAG_OAUTH_PROVIDER` | 'google' | google | Upstream OIDC identity provider preset (`google`). |
+| `SCI_RAG_OAUTH_CLIENT_ID` | str \| NoneType | unset | OAuth 2.0 Web Application client ID issued by the upstream OIDC provider. |
+| `SCI_RAG_OAUTH_CLIENT_SECRET` | str \| NoneType | unset | OAuth 2.0 Web Application client secret stored in Secret Manager or environment. |
+| `SCI_RAG_OAUTH_JWT_KEYS` | str \| NoneType | unset | JSON map of `kid` to 32+ byte HS256 signing secret; first key signs, all keys verify for rotation. |
+| `SCI_RAG_OAUTH_POLICY` | str \| NoneType | unset | Fail-closed JSON access policy mapping verified domains and emails to scopes, visibility, and license ceilings. |
+| `SCI_RAG_OAUTH_ALLOWED_REDIRECT_URIS` | str | "" | Optional comma-separated exact `https://` DCR redirect URIs beyond the loopback-only default. |
+| `SCI_RAG_OAUTH_ACCESS_TOKEN_TTL_S` | int | 1800 | Lifetime in seconds for minted stateless JWT access tokens. |
+| `SCI_RAG_OAUTH_REFRESH_TOKEN_TTL_S` | int | 2592000 | Lifetime in seconds for rotated PostgreSQL-backed refresh tokens. |
 
 !!! warning "Keep credentials out of Git"
     Copy `.env.example` to `.env`; the latter is ignored. Never put

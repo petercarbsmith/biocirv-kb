@@ -288,3 +288,82 @@ class KgCommunity(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (Index("ix_kg_communities_level", "level"),)
+
+
+class OAuthClient(Base):
+    """Dynamically registered OAuth 2.1 client (MCP DCR)."""
+
+    __tablename__ = "oauth_clients"
+
+    client_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    client_metadata: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (Index("ix_oauth_clients_expires", "expires_at"),)
+
+
+class OAuthAuthState(Base):
+    """In-flight OIDC authorization state linking the MCP client flow to the upstream IdP."""
+
+    __tablename__ = "oauth_auth_states"
+
+    state: Mapped[str] = mapped_column(Text, primary_key=True)
+    client_id: Mapped[str] = mapped_column(Text)
+    redirect_uri: Mapped[str] = mapped_column(Text)
+    redirect_uri_provided_explicitly: Mapped[bool] = mapped_column(Boolean, default=True)
+    code_challenge: Mapped[str] = mapped_column(Text)
+    scopes: Mapped[list[str]] = mapped_column(JSONB)
+    client_state: Mapped[str | None] = mapped_column(Text)
+    resource: Mapped[str | None] = mapped_column(Text)
+    nonce: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (Index("ix_oauth_auth_states_expires", "expires_at"),)
+
+
+class OAuthAuthCode(Base):
+    """Single-use MCP authorization code bound to a PKCE code_challenge."""
+
+    __tablename__ = "oauth_auth_codes"
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(Text)
+    redirect_uri: Mapped[str] = mapped_column(Text)
+    redirect_uri_provided_explicitly: Mapped[bool] = mapped_column(Boolean, default=True)
+    code_challenge: Mapped[str] = mapped_column(Text)
+    scopes: Mapped[list[str]] = mapped_column(JSONB)
+    resource: Mapped[str | None] = mapped_column(Text)
+    user_email: Mapped[str] = mapped_column(Text)
+    user_hd: Mapped[str | None] = mapped_column(Text)
+    grant_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (Index("ix_oauth_auth_codes_expires", "expires_at"),)
+
+
+class OAuthRefreshToken(Base):
+    """Hashed OAuth 2.1 refresh token with family-based reuse detection."""
+
+    __tablename__ = "oauth_refresh_tokens"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    family_id: Mapped[str] = mapped_column(String(64))
+    client_id: Mapped[str] = mapped_column(Text)
+    scopes: Mapped[list[str]] = mapped_column(JSONB)
+    resource: Mapped[str | None] = mapped_column(Text)
+    user_email: Mapped[str] = mapped_column(Text)
+    user_hd: Mapped[str | None] = mapped_column(Text)
+    grant_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    replaced_by_hash: Mapped[str | None] = mapped_column(String(64))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        Index("ix_oauth_refresh_tokens_family", "family_id"),
+        Index("ix_oauth_refresh_tokens_expires", "expires_at"),
+    )
