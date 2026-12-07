@@ -49,6 +49,11 @@ resource "google_sql_database_instance" "db" {
     backup_configuration {
       enabled = true
     }
+    maintenance_window {
+      day          = 7 # Sunday
+      hour         = 9 # 09:00 UTC (01:00 PST / 02:00 PDT)
+      update_track = "stable"
+    }
   }
 
   deletion_protection = var.deletion_protection
