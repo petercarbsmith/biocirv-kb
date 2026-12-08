@@ -949,31 +949,79 @@ def test_resolve_and_fetch_figure_image_rejects_cross_origin(monkeypatch: Any) -
         resolve_figure_image_url(base, "https://api.biocirv.test/v1/figures/fig-1/image")
         == "https://api.biocirv.test/v1/figures/fig-1/image"
     )
+    # Cross-origin, protocol-relative, non-figure paths, and traversal are rejected
     assert resolve_figure_image_url(base, "https://evil.example/v1/figures/fig-1/image") is None
-    assert resolve_figure_image_url(base, "//evil.example/img.png") is None
+    assert resolve_figure_image_url(base, "//evil.example/v1/figures/img.png") is None
+    assert resolve_figure_image_url(base, "/v1/documents") is None
+    assert resolve_figure_image_url(base, "https://api.biocirv.test/v1/documents") is None
+    assert resolve_figure_image_url(base, "/v1/figures/../documents") is None
     assert resolve_figure_image_url(base, "   ") is None
     assert resolve_figure_image_url(base, None) is None
 
-    seen_headers: list[dict[str, str]] = []
+    seen_calls: list[tuple[dict[str, str], Any]] = []
 
-    def _fake_get(url: str, *, headers: dict[str, str], timeout: float) -> Any:
-        seen_headers.append(headers)
+    def _fake_get(
+        url: str,
+        *,
+        headers: dict[str, str],
+        params: Any = None,
+        timeout: float = 15.0,
+    ) -> Any:
+        _ = timeout
+        seen_calls.append((headers, params))
         req = httpx.Request("GET", url)
         if "missing" in url:
             return httpx.Response(404, request=req)
-        return httpx.Response(200, content=b"\x89PNG\r\n\x1a\n", request=req)
+        if "json-payload" in url:
+            return httpx.Response(
+                200,
+                content=b'{"not":"an image"}',
+                headers={"content-type": "application/json"},
+                request=req,
+            )
+        if "huge" in url:
+            return httpx.Response(
+                200,
+                content=b"x" * 1024,
+                headers={"content-type": "image/png"},
+                request=req,
+            )
+        return httpx.Response(
+            200,
+            content=b"\x89PNG\r\n\x1a\n",
+            headers={"content-type": "image/png"},
+            request=req,
+        )
 
     monkeypatch.setattr("api_client.httpx.get", _fake_get)
-    data = fetch_figure_image(base, "secret-key", "/v1/figures/fig-1/image")
+    data = fetch_figure_image(
+        base,
+        "secret-key",
+        "/v1/figures/fig-1/image",
+        license_classes=["public", "open_commercial"],
+    )
     assert data == b"\x89PNG\r\n\x1a\n"
-    assert seen_headers == [{"X-API-Key": "secret-key"}]
+    assert seen_calls == [
+        (
+            {"X-API-Key": "secret-key"},
+            [("license_classes", "public"), ("license_classes", "open_commercial")],
+        )
+    ]
 
-    # Cross-origin URL never triggers an HTTP request
-    assert fetch_figure_image(base, "secret-key", "https://evil.example/x.png") is None
-    assert len(seen_headers) == 1
+    # Cross-origin or non-figure URL raises without making any HTTP request
+    with pytest.raises(ValueError, match="Invalid or disallowed"):
+        fetch_figure_image(base, "secret-key", "https://evil.example/v1/figures/x.png")
+    with pytest.raises(ValueError, match="Invalid or disallowed"):
+        fetch_figure_image(base, "secret-key", "/v1/documents")
+    assert len(seen_calls) == 1
 
-    # 404 degrades cleanly to None
-    assert fetch_figure_image(base, "secret-key", "/v1/figures/missing/image") is None
+    # Failures raise so st.cache_data never caches transient errors or invalid payloads
+    with pytest.raises(httpx.HTTPStatusError):
+        fetch_figure_image(base, "secret-key", "/v1/figures/missing/image")
+    with pytest.raises(ValueError, match="content-type"):
+        fetch_figure_image(base, "secret-key", "/v1/figures/json-payload/image")
+    with pytest.raises(ValueError, match="byte limit"):
+        fetch_figure_image(base, "secret-key", "/v1/figures/huge/image", max_bytes=512)
 
 
 def test_plan_inline_figure_blocks_interleaves_dedupes_and_falls_back() -> None:
@@ -1019,27 +1067,66 @@ def test_plan_inline_figure_blocks_interleaves_dedupes_and_falls_back() -> None:
             "page_number": 4,
             "image_url": "/v1/figures/fig-2a/image",
         },
+        {
+            "index": 5,
+            "document_id": "doc-e",
+            "title": "Restricted Publisher Figure",
+            "license_class": "restricted",
+            "cited": True,
+            "is_figure": True,
+            "figure_label": "Figure 5",
+            "page_number": 9,
+            "image_url": "/v1/figures/fig-5/image",
+        },
+        {
+            "index": 2,
+            "document_id": "doc-dup",
+            "title": "Duplicate Index Should Not Overwrite",
+            "license_class": "public",
+            "cited": True,
+            "is_figure": True,
+            "figure_label": "Figure 99",
+            "page_number": 1,
+            "image_url": "/v1/figures/fig-dup/image",
+        },
+        {
+            "document_id": "doc-no-idx",
+            "title": "Missing Index Skipped",
+            "license_class": "public",
+            "cited": True,
+            "is_figure": True,
+            "image_url": "/v1/figures/fig-noidx/image",
+        },
     ]
     answer = (
-        "Almond shells have high lignin [1].\n\n"
+        "Almond shells have high lignin [1] and restricted data [5].\n\n"
+        "~~~\n[2] inside tilde fence\n\nstill in fence\n~~~\n\n"
         "Bio-oil yields peak near 500 C [2].\n\n"
         "Re-referencing the same curve [2] should not duplicate the image."
     )
     condensed = condense_citations(answer, citations)
-    planned, fallback = plan_inline_figure_blocks(answer, citations, condensed=condensed)
+    planned, fallback = plan_inline_figure_blocks(
+        answer,
+        citations,
+        condensed=condensed,
+        allowed_license_classes=["public", "open_commercial"],
+    )
 
-    assert len(planned) == 3
+    assert len(planned) == 4
+    # Restricted figure [5] is withheld (link out, never reproduce inline)
     assert planned[0][1] == []
-    assert len(planned[1][1]) == 1
-    fig = planned[1][1][0]
+    # Tilde code fence stayed intact as one block and did not trigger [2]
+    assert "still in fence" in planned[1][0]
+    assert len(planned[2][1]) == 1
+    fig = planned[2][1][0]
     assert fig.original_index == 2
-    assert fig.display_index == 2
     assert fig.image_url == "/v1/figures/fig-3/image"
-    assert fig.caption == "[2] Figure 3 (p. 7) - Pyrolysis Yield Curves"
+    assert fig.caption == f"[{fig.display_index}] Figure 3 (p. 7) - Pyrolysis Yield Curves"
     # Second mention of [2] does not duplicate the figure
-    assert planned[2][1] == []
-    # Uncited Figure 9 is skipped; cited-but-unmatched Figure 2A lands in fallback
-    # (renumbered to display index [3] by condense_citations since index 3 was uncited)
+    assert planned[3][1] == []
+    # Uncited Figure 9, restricted Figure 5, duplicate index 2, and missing index are excluded;
+    # cited-but-unmatched public Figure 2A lands in fallback with its condensed display index.
     assert [f.original_index for f in fallback] == [4]
-    assert fallback[0].display_index == 3
-    assert fallback[0].caption == "[3] Figure 2A (p. 4) - Fallback Chart"
+    expected_fb_idx = condensed.by_original_index[4][0].display_index
+    assert fallback[0].display_index == expected_fb_idx
+    assert fallback[0].caption == f"[{expected_fb_idx}] Figure 2A (p. 4) - Fallback Chart"

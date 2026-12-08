@@ -208,11 +208,14 @@ def _headers(api_key: str) -> dict[str, str]:
     return {"X-API-Key": api_key}
 
 
-def resolve_figure_image_url(api_url: str, image_url: str | None) -> str | None:
-    """Resolve a figure image URL against ``api_url``, rejecting cross-origin targets.
+MAX_FIGURE_IMAGE_BYTES = 10 * 1024 * 1024
 
-    Keeping fetches restricted to ``api_url`` ensures ``X-API-Key`` is never
-    forwarded to an arbitrary external host.
+
+def resolve_figure_image_url(api_url: str, image_url: str | None) -> str | None:
+    """Resolve a figure image URL against ``api_url``, rejecting cross-origin or non-figure paths.
+
+    Keeping fetches restricted to ``api_url`` under ``/v1/figures/`` ensures ``X-API-Key``
+    is never forwarded to an arbitrary external host or non-figure API endpoint.
     """
     if not isinstance(image_url, str):
         return None
@@ -221,16 +224,21 @@ def resolve_figure_image_url(api_url: str, image_url: str | None) -> str | None:
         return None
     base = api_url.rstrip("/")
     if cleaned.startswith("/") and not cleaned.startswith("//"):
-        return f"{base}{cleaned}"
-    parsed_target = urlparse(cleaned)
+        candidate = f"{base}{cleaned}"
+    else:
+        candidate = cleaned
+    parsed_target = urlparse(candidate)
     parsed_base = urlparse(base)
     if (
-        parsed_target.scheme in {"http", "https"}
-        and parsed_target.scheme == parsed_base.scheme
-        and parsed_target.netloc == parsed_base.netloc
+        parsed_target.scheme not in {"http", "https"}
+        or parsed_target.scheme != parsed_base.scheme
+        or parsed_target.netloc != parsed_base.netloc
     ):
-        return cleaned
-    return None
+        return None
+    path = parsed_target.path or ""
+    if not path.startswith("/v1/figures/") or ".." in path.split("/"):
+        return None
+    return candidate
 
 
 def fetch_figure_image(
@@ -238,18 +246,31 @@ def fetch_figure_image(
     api_key: str,
     image_url: str | None,
     *,
+    license_classes: Iterable[str] | None = None,
     timeout: float = 15.0,
-) -> bytes | None:
-    """Fetch authenticated figure image bytes from the API, returning None on failure."""
+    max_bytes: int = MAX_FIGURE_IMAGE_BYTES,
+) -> bytes:
+    """Fetch authenticated figure image bytes from the API, raising on invalid or failed responses.
+
+    Raises so callers using ``st.cache_data`` never cache transient failures.
+    """
     resolved = resolve_figure_image_url(api_url, image_url)
     if not resolved:
-        return None
-    try:
-        resp = httpx.get(resolved, headers=_headers(api_key), timeout=timeout)
-        resp.raise_for_status()
-        return resp.content or None
-    except Exception:
-        return None
+        raise ValueError("Invalid or disallowed figure image URL.")
+    params: list[tuple[str, str]] = [
+        ("license_classes", str(lc).strip()) for lc in (license_classes or ()) if str(lc).strip()
+    ]
+    resp = httpx.get(resolved, headers=_headers(api_key), params=params or None, timeout=timeout)
+    resp.raise_for_status()
+    content_type = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if not content_type.startswith("image/"):
+        raise ValueError(f"Unexpected figure content-type: {content_type or 'missing'}")
+    data = resp.content
+    if not data:
+        raise ValueError("Empty figure image response.")
+    if len(data) > max_bytes:
+        raise ValueError(f"Figure image exceeds {max_bytes} byte limit.")
+    return data
 
 
 def _scope_compatible(

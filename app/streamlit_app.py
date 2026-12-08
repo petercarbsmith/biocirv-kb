@@ -160,9 +160,22 @@ def _cached_documents(api_url: str, api_key: str) -> list[dict[str, Any]]:
     return fetch_all_documents(api_url, api_key)
 
 
-@st.cache_data(ttl=300, show_spinner=False)
-def _cached_figure_image(api_url: str, api_key: str, image_url: str) -> bytes | None:
-    return fetch_figure_image(api_url, api_key, image_url)
+@st.cache_data(ttl=300, max_entries=64, show_spinner=False)
+def _cached_figure_image(
+    api_url: str,
+    api_key: str,
+    image_url: str,
+    license_classes: tuple[str, ...],
+) -> bytes:
+    return fetch_figure_image(api_url, api_key, image_url, license_classes=license_classes)
+
+
+def _safe_fetch_figure_image(image_url: str, *, license_classes: tuple[str, ...]) -> bytes | None:
+    """Fetch a cached figure image, catching transient failures so they are never cached."""
+    try:
+        return _cached_figure_image(API_URL, API_KEY, image_url, license_classes)
+    except Exception:
+        return None
 
 
 @st.cache_data(show_spinner=False)
@@ -259,10 +272,17 @@ def _render_answer_with_inline_figures(
     condensed: CondensedCitations,
     *,
     message_key: str,
+    license_classes: list[str] | tuple[str, ...],
     slot: Any | None = None,
 ) -> None:
     """Render formatted answer prose, interleaving cited figure images right after their paragraph."""
-    planned, fallback = plan_inline_figure_blocks(content, citations, condensed=condensed)
+    scope_tuple = tuple(sorted({str(x).strip().lower() for x in license_classes if str(x).strip()}))
+    planned, fallback = plan_inline_figure_blocks(
+        content,
+        citations,
+        condensed=condensed,
+        allowed_license_classes=scope_tuple,
+    )
     has_inline = any(figs for _para, figs in planned) or bool(fallback)
 
     def _draw() -> None:
@@ -274,13 +294,13 @@ def _render_answer_with_inline_figures(
             formatted = format_answer_with_tooltips(para, condensed, message_key=message_key)
             st.markdown(formatted, unsafe_allow_html=True)
             for fig in figs:
-                img_bytes = _cached_figure_image(API_URL, API_KEY, fig.image_url)
+                img_bytes = _safe_fetch_figure_image(fig.image_url, license_classes=scope_tuple)
                 if img_bytes:
-                    st.image(img_bytes, caption=fig.caption, use_container_width=True)
+                    st.image(img_bytes, caption=fig.caption, width="stretch")
         for fig in fallback:
-            img_bytes = _cached_figure_image(API_URL, API_KEY, fig.image_url)
+            img_bytes = _safe_fetch_figure_image(fig.image_url, license_classes=scope_tuple)
             if img_bytes:
-                st.image(img_bytes, caption=fig.caption, use_container_width=True)
+                st.image(img_bytes, caption=fig.caption, width="stretch")
 
     if slot is not None:
         with slot.container():
@@ -289,7 +309,12 @@ def _render_answer_with_inline_figures(
         _draw()
 
 
-def _render_assistant_turn(message: dict[str, Any], *, message_key: str) -> None:
+def _render_assistant_turn(
+    message: dict[str, Any],
+    *,
+    message_key: str,
+    active_licenses: list[str],
+) -> None:
     """Render a completed assistant answer with superscript tooltips and side evidence rail."""
     citations: list[dict[str, Any]] = message.get("citations") or []
     content = str(message.get("content") or "")
@@ -300,7 +325,11 @@ def _render_assistant_turn(message: dict[str, Any], *, message_key: str) -> None
         ans_col, rail_col = st.columns([1.95, 1.05], gap="medium")
         with ans_col, st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
             _render_answer_with_inline_figures(
-                content, citations, condensed, message_key=message_key
+                content,
+                citations,
+                condensed,
+                message_key=message_key,
+                license_classes=active_licenses,
             )
             _render_assistant_extras(message)
         with rail_col:
@@ -499,6 +528,7 @@ def _execute_query(
                     msg["citations"],
                     condensed,
                     message_key=msg_key,
+                    license_classes=license_classes,
                     slot=body_slot,
                 )
                 _render_assistant_extras(msg)
@@ -544,6 +574,7 @@ def _execute_query(
                 msg["citations"],
                 condensed,
                 message_key=msg_key,
+                license_classes=license_classes,
                 slot=body_slot,
             )
         _render_assistant_extras(msg)
@@ -762,7 +793,11 @@ with tabs[0]:
     with history_container:
         for idx, message in enumerate(st.session_state.messages):
             if message["role"] == "assistant":
-                _render_assistant_turn(message, message_key=f"m{idx}")
+                _render_assistant_turn(
+                    message,
+                    message_key=f"m{idx}",
+                    active_licenses=active_licenses,
+                )
             else:
                 with st.chat_message("user", avatar=USER_AVATAR):
                     st.markdown(message["content"])
