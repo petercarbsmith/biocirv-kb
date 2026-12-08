@@ -51,15 +51,20 @@ from citations_ui import (  # noqa: E402
 )
 from corpus_browser import render_corpus_browser  # noqa: E402
 from explore_state import (  # noqa: E402
+    ASK_INPUT_KEY,
     MAX_QUERY_CHARS,
     PRIMARY_VIEW,
     bug_report_url,
     consume_pending_prompt,
+    consume_prefill_notice,
+    consume_scroll_to_ask,
+    entity_starter_prompt,
     finalize_assistant_message,
     normalize_prompt,
     on_theme_question,
     parse_bool_flag,
     queue_ask,
+    queue_prefill,
     resolve_default_include_restricted,
     view_labels,
 )
@@ -502,6 +507,8 @@ if "pending_prompt" not in st.session_state:
     st.session_state.pending_prompt = None
 if "selected_theme" not in st.session_state:
     st.session_state.selected_theme = None
+if ASK_INPUT_KEY not in st.session_state:
+    st.session_state[ASK_INPUT_KEY] = ""
 
 # ---------------------------------------------------------------------------
 # Status fetch & default scope/filter state
@@ -557,11 +564,38 @@ tabs = st.tabs(
 
 # --- Tab 1: Explore & Ask (single scrolling page) ---
 with tabs[0]:
+    st.markdown('<div id="ask-form-anchor"></div>', unsafe_allow_html=True)
+    _prefill_notice = consume_prefill_notice(st.session_state)
+    if _prefill_notice:
+        st.toast(_prefill_notice)
+    if consume_scroll_to_ask(st.session_state):
+        components.html(
+            """<script>
+            setTimeout(() => {
+              try {
+                const doc = window.parent.document;
+                const anchor = doc.getElementById("ask-form-anchor");
+                if (anchor) anchor.scrollIntoView({ behavior: "smooth", block: "start" });
+                const ta =
+                  doc.querySelector('textarea[aria-label="Ask the knowledge base"]') ||
+                  doc.querySelector('[data-testid="stForm"] textarea');
+                if (ta) {
+                  ta.focus({ preventScroll: true });
+                  const end = ta.value.length;
+                  ta.setSelectionRange(end, end);
+                }
+              } catch (_) {}
+            }, 120);
+            </script>""",
+            height=0,
+        )
+
     with st.form("ask_form", clear_on_submit=True, border=True):
         typed_prompt = st.text_area(
             "Ask the knowledge base",
             height=96,
             max_chars=MAX_QUERY_CHARS,
+            key=ASK_INPUT_KEY,
             placeholder=(
                 "e.g. What are the structural carbohydrate, lignin, and ash fractions of almond "
                 "shells, and how do they affect conversion?"
@@ -758,16 +792,16 @@ with tabs[0]:
             with ent_col2:
                 st.markdown("<div style='height: 1.7rem;'></div>", unsafe_allow_html=True)
                 st.button(
-                    "Ask about entity →",
+                    "Draft question ↑",
                     use_container_width=True,
                     disabled=not picked_entity,
-                    on_click=on_theme_question,
+                    help="Populate the chat box at the top with a starter question you can edit before sending.",
+                    on_click=queue_prefill,
                     args=(
                         st.session_state,
-                        f"What does the knowledge base say about {picked_entity}?"
-                        if picked_entity
-                        else None,
+                        entity_starter_prompt(picked_entity),
                     ),
+                    kwargs={"entity": picked_entity},
                 )
 
     st.markdown(about_footer_html(), unsafe_allow_html=True)

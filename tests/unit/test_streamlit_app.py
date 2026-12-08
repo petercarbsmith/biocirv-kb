@@ -33,18 +33,23 @@ from citations_ui import (  # noqa: E402
     render_evidence_rail_html,
 )
 from explore_state import (  # noqa: E402
+    ASK_INPUT_KEY,
     MAX_QUERY_CHARS,
     PRIMARY_VIEW,
     bug_report_url,
     consume_pending_prompt,
+    consume_prefill_notice,
+    consume_scroll_to_ask,
     doc_ask_allowed,
     doc_ask_state,
+    entity_starter_prompt,
     filter_corpus_documents,
     finalize_assistant_message,
     normalize_prompt,
     on_theme_question,
     parse_bool_flag,
     queue_ask,
+    queue_prefill,
     resolve_default_include_restricted,
     view_labels,
 )
@@ -886,3 +891,38 @@ def test_kg_explorer_inspector_panel_has_bounded_scroll() -> None:
     assert "inspectorBody.scrollTop = 0;" in html
     assert 'inspectorBody.addEventListener("wheel"' in html
     assert "height: 100%; max-height: 100%; overflow: hidden;" in html
+
+
+def test_entity_prefill_does_not_auto_submit_and_sets_scroll_cue() -> None:
+    assert entity_starter_prompt(None) is None
+    assert entity_starter_prompt("   ") is None
+    starter = entity_starter_prompt("  cracking  ")
+    assert starter == "What does the knowledge base say about cracking?"
+
+    state: dict[str, Any] = {}
+    assert queue_prefill(state, "   ", entity="cracking") is None
+    assert state == {}
+
+    drafted = queue_prefill(state, starter, entity="cracking")
+    assert drafted == starter
+    assert state[ASK_INPUT_KEY] == starter
+    assert "pending_prompt" not in state
+    assert consume_scroll_to_ask(state) is True
+    assert consume_scroll_to_ask(state) is False
+    notice = consume_prefill_notice(state)
+    assert notice is not None and "cracking" in notice
+    assert consume_prefill_notice(state) is None
+
+    # on_theme_question also sets scroll_to_ask so the user is cued to the answer
+    theme_state: dict[str, Any] = {}
+    assert on_theme_question(theme_state, "What is biochar?") == "What is biochar?"
+    assert consume_scroll_to_ask(theme_state) is True
+
+    # KG inspector also includes an inline Draft question button for clicked nodes
+    snapshot = load_kg_snapshot()
+    assert snapshot is not None
+    html = render_kg_explorer_html(snapshot, suppress_descriptions=False)
+    assert "btn-draft-entity" in html
+    assert "Draft question in chat" in html
+    assert 'textarea[aria-label="Ask the knowledge base"]' in html
+    assert "Copy prompt manually:" in html

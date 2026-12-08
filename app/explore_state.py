@@ -10,6 +10,9 @@ MAX_QUERY_CHARS = 2000
 PRIMARY_VIEW = "Explore & Ask"
 CORPUS_VIEW = "Corpus Browser"
 DEFAULT_REPO_URL = "https://github.com/petercarbsmith/biocirv-kb"
+ASK_INPUT_KEY = "ask_input"
+SCROLL_TO_ASK_KEY = "scroll_to_ask"
+PREFILL_NOTICE_KEY = "prefill_notice"
 _TRUTHY_FLAGS = frozenset({"1", "true", "yes", "on"})
 
 
@@ -81,7 +84,70 @@ def on_theme_question(
     max_chars: int = MAX_QUERY_CHARS,
 ) -> str | None:
     """Queue an example question from the Explore view without mutating active_tab."""
-    return queue_ask(state, prompt, tab=None, max_chars=max_chars)
+    queued = queue_ask(state, prompt, tab=None, max_chars=max_chars)
+    if queued:
+        state[SCROLL_TO_ASK_KEY] = True
+    return queued
+
+
+def entity_starter_prompt(
+    entity: str | None,
+    *,
+    max_chars: int = MAX_QUERY_CHARS,
+) -> str | None:
+    """Build a starter question for a Knowledge Graph entity."""
+    cleaned = normalize_prompt(entity, max_chars=max_chars)
+    if not cleaned:
+        return None
+    return normalize_prompt(
+        f"What does the knowledge base say about {cleaned}?",
+        max_chars=max_chars,
+    )
+
+
+def queue_prefill(
+    state: MutableMapping[str, Any],
+    prompt: str | None,
+    *,
+    entity: str | None = None,
+    input_key: str = ASK_INPUT_KEY,
+    scroll_key: str = SCROLL_TO_ASK_KEY,
+    notice_key: str = PREFILL_NOTICE_KEY,
+    max_chars: int = MAX_QUERY_CHARS,
+) -> str | None:
+    """Populate the ask input without auto-submitting, and cue a scroll back to the form."""
+    cleaned = normalize_prompt(prompt, max_chars=max_chars)
+    if not cleaned:
+        return None
+    state[input_key] = cleaned
+    state[scroll_key] = True
+    cleaned_entity = normalize_prompt(entity, max_chars=120) if entity else None
+    if cleaned_entity:
+        state[notice_key] = (
+            f"Drafted starter question for '{cleaned_entity}'. Edit below and click Ask."
+        )
+    else:
+        state[notice_key] = "Drafted starter question. Edit below and click Ask."
+    return cleaned
+
+
+def consume_scroll_to_ask(
+    state: MutableMapping[str, Any],
+    *,
+    scroll_key: str = SCROLL_TO_ASK_KEY,
+) -> bool:
+    """Pop and return whether the page should scroll back to the ask form."""
+    return bool(state.pop(scroll_key, False))
+
+
+def consume_prefill_notice(
+    state: MutableMapping[str, Any],
+    *,
+    notice_key: str = PREFILL_NOTICE_KEY,
+) -> str | None:
+    """Pop and return any one-shot notice explaining a prefilled starter prompt."""
+    raw = state.pop(notice_key, None)
+    return normalize_prompt(raw if isinstance(raw, str) else None)
 
 
 def consume_pending_prompt(
