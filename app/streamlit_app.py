@@ -568,7 +568,6 @@ with tabs[0]:
     _prefill_notice = consume_prefill_notice(st.session_state)
     if _prefill_notice:
         st.toast(_prefill_notice)
-        st.info(_prefill_notice)
     if consume_scroll_to_ask(st.session_state):
         components.html(
             """<script>
@@ -577,7 +576,9 @@ with tabs[0]:
                 const doc = window.parent.document;
                 const anchor = doc.getElementById("ask-form-anchor");
                 if (anchor) anchor.scrollIntoView({ behavior: "smooth", block: "start" });
-                const ta = doc.querySelector('[data-testid="stForm"] textarea');
+                const ta =
+                  doc.querySelector('textarea[aria-label="Ask the knowledge base"]') ||
+                  doc.querySelector('[data-testid="stForm"] textarea');
                 if (ta) {
                   ta.focus({ preventScroll: true });
                   const end = ta.value.length;

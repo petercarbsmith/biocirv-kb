@@ -539,7 +539,9 @@ function selectNode(n) {{
       let filled = false;
       try {{
         const doc = window.parent.document;
-        const ta = doc.querySelector('[data-testid="stForm"] textarea');
+        const ta =
+          doc.querySelector('textarea[aria-label="Ask the knowledge base"]') ||
+          doc.querySelector('[data-testid="stForm"] textarea');
         if (ta) {{
           const setter = Object.getOwnPropertyDescriptor(
             window.parent.HTMLTextAreaElement.prototype,
@@ -559,7 +561,11 @@ function selectNode(n) {{
       }} else if (navigator.clipboard && navigator.clipboard.writeText) {{
         navigator.clipboard.writeText(prompt).then(() => {{
           draftBtn.textContent = "Copied prompt - paste above \u2191";
-        }}).catch(() => {{}});
+        }}).catch(() => {{
+          draftBtn.textContent = "Copy prompt manually: " + n.label;
+        }});
+      }} else {{
+        draftBtn.textContent = "Copy prompt manually: " + n.label;
       }}
     }});
   }}

@@ -924,3 +924,5 @@ def test_entity_prefill_does_not_auto_submit_and_sets_scroll_cue() -> None:
     html = render_kg_explorer_html(snapshot, suppress_descriptions=False)
     assert "btn-draft-entity" in html
     assert "Draft question in chat" in html
+    assert 'textarea[aria-label="Ask the knowledge base"]' in html
+    assert "Copy prompt manually:" in html
