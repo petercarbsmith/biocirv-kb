@@ -43,7 +43,9 @@ from explore_state import (  # noqa: E402
     finalize_assistant_message,
     normalize_prompt,
     on_theme_question,
+    parse_bool_flag,
     queue_ask,
+    resolve_default_include_restricted,
     view_labels,
 )
 from kg_explorer import load_kg_snapshot, render_kg_explorer_html  # noqa: E402
@@ -848,3 +850,39 @@ def test_audience_payload_stream_and_finalized_message(monkeypatch: Any) -> None
         audience=result.audience,
     )
     assert finalized["audience"] == "practitioner"
+
+
+def test_parse_bool_flag_fails_closed_by_default() -> None:
+    assert parse_bool_flag(None) is False
+    assert parse_bool_flag("") is False
+    assert parse_bool_flag("   ") is False
+    assert parse_bool_flag("0") is False
+    assert parse_bool_flag("false") is False
+    assert parse_bool_flag("no") is False
+    assert parse_bool_flag("off") is False
+    assert parse_bool_flag("unexpected") is False
+
+    assert parse_bool_flag("1") is True
+    assert parse_bool_flag("true") is True
+    assert parse_bool_flag("TRUE") is True
+    assert parse_bool_flag(" yes ") is True
+    assert parse_bool_flag("On") is True
+
+    assert parse_bool_flag(None, default=True) is True
+    assert parse_bool_flag("", default=True) is True
+    assert parse_bool_flag("0", default=True) is False
+
+    assert resolve_default_include_restricted("true", demo_safe=False) is True
+    assert resolve_default_include_restricted("true", demo_safe=True) is False
+    assert resolve_default_include_restricted(None, demo_safe=False) is False
+
+
+def test_kg_explorer_inspector_panel_has_bounded_scroll() -> None:
+    snapshot = load_kg_snapshot()
+    assert snapshot is not None
+    html = render_kg_explorer_html(snapshot, suppress_descriptions=False)
+    assert "min-height: 0; overflow-y: auto;" in html
+    assert "overscroll-behavior: contain;" in html
+    assert "inspectorBody.scrollTop = 0;" in html
+    assert 'inspectorBody.addEventListener("wheel"' in html
+    assert "height: 100%; max-height: 100%; overflow: hidden;" in html

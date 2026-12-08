@@ -9,7 +9,9 @@ Features:
 
 Deploy to Streamlit Community Cloud pointing at ``app/streamlit_app.py``.
 Set ``BIOCIRV_API_URL`` and ``BIOCIRV_API_KEY`` in Streamlit Cloud secrets
-(or in a gitignored ``app/.env`` file for local development).
+(or in a gitignored ``app/.env`` file for local development). Optionally set
+``BIOCIRV_DEFAULT_INCLUDE_RESTRICTED=true`` for local/internal dev sessions
+(defaults to ``false`` so public deployments fail closed to open-access sources).
 """
 
 from __future__ import annotations
@@ -56,7 +58,9 @@ from explore_state import (  # noqa: E402
     finalize_assistant_message,
     normalize_prompt,
     on_theme_question,
+    parse_bool_flag,
     queue_ask,
+    resolve_default_include_restricted,
     view_labels,
 )
 from kg_explorer import load_kg_snapshot, render_kg_explorer_html  # noqa: E402
@@ -103,7 +107,13 @@ except ImportError:
 
 API_URL: str = _read_config("BIOCIRV_API_URL")
 API_KEY: str = _read_config("BIOCIRV_API_KEY")
-DEMO_SAFE_MODE: bool = _read_config("DEMO_SAFE_MODE", "0").lower() in {"1", "true", "yes", "on"}
+DEMO_SAFE_MODE: bool = parse_bool_flag(_read_config("DEMO_SAFE_MODE", "0"))
+# Dev/internal override for initial restricted-paper scope (fails closed to False when unset).
+# Coordinate with the upcoming auth PR so restricted access is gated before public deployment.
+DEFAULT_INCLUDE_RESTRICTED: bool = resolve_default_include_restricted(
+    _read_config("BIOCIRV_DEFAULT_INCLUDE_RESTRICTED", "0"),
+    demo_safe=DEMO_SAFE_MODE,
+)
 
 if not API_URL or not API_KEY:
     st.error("This app is not configured correctly. Please contact the BioCirV team for access.")
@@ -510,7 +520,7 @@ if "answer_mode_label" not in st.session_state:
 if "audience_label" not in st.session_state:
     st.session_state.audience_label = "Plain"
 if "include_restricted" not in st.session_state:
-    st.session_state.include_restricted = False
+    st.session_state.include_restricted = DEFAULT_INCLUDE_RESTRICTED
 if "year_min_input" not in st.session_state:
     st.session_state.year_min_input = None
 if "year_max_input" not in st.session_state:
@@ -532,6 +542,11 @@ st.markdown(
 
 if DEMO_SAFE_MODE:
     st.info("Demo Safe Mode active (synchronous answers, knowledge graph hidden).")
+elif DEFAULT_INCLUDE_RESTRICTED:
+    st.warning(
+        "Institutional (restricted) sources are enabled by default via "
+        "`BIOCIRV_DEFAULT_INCLUDE_RESTRICTED`. Unset this flag before public deployment."
+    )
 
 tabs = st.tabs(
     view_labels(demo_safe=DEMO_SAFE_MODE),
@@ -723,7 +738,7 @@ with tabs[0]:
             components.html(
                 _cached_kg_html(suppress_descriptions=not include_restricted),
                 height=820,
-                scrolling=False,
+                scrolling=True,
             )
             st.markdown("</div>", unsafe_allow_html=True)
 
