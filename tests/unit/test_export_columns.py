@@ -31,6 +31,7 @@ EXPECTED = {
         "formatted_citation",
         "license_class",
         "license_source",
+        "visibility",
         "content_hash",
         "page_count",
         "chunk_count",

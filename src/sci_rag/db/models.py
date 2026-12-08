@@ -75,6 +75,10 @@ class Document(Base):
     # and gets excluded whenever a caller restricts the license scope.
     license_class: Mapped[str] = mapped_column(Text, default="unknown")
     license_source: Mapped[str | None] = mapped_column(Text)
+    # Confidentiality tier, orthogonal to copyright license_class:
+    # "external" (default for published literature) vs. "internal" (existence-hidden
+    # from external callers across catalog, stats, citations, graph, and retrieval).
+    visibility: Mapped[str] = mapped_column(Text, default="external", server_default="external")
 
     # SHA-256 of the normalized text; ingesting the same content twice is a no-op.
     content_hash: Mapped[str] = mapped_column(String(64))
@@ -94,6 +98,7 @@ class Document(Base):
         UniqueConstraint("content_hash", name="uq_documents_content_hash"),
         Index("ix_documents_source", "source"),
         Index("ix_documents_license_class", "license_class"),
+        Index("ix_documents_visibility", "visibility"),
         Index("ix_documents_journal", "journal"),
         Index("ix_documents_theme", "theme"),
         Index("ix_documents_publication_year", "publication_year"),

@@ -31,7 +31,8 @@ import secrets
 import time
 from abc import ABC, abstractmethod
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 import structlog
@@ -66,10 +67,19 @@ def limiter_identity(token: str) -> str:
     return f"key:{digest}"
 
 
+def _normalize_allowlist(values: Sequence[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(v.strip().lower() for v in values if v and v.strip()))
+
+
 @dataclass
 class AuthContext:
     key_id: str
     scopes: tuple[str, ...]
+    # Identity-bound upper bounds (None = unrestricted, e.g. local dev / internal admin;
+    # empty tuple = fail-closed deny all). Callers may narrow via request parameters,
+    # never widen past these ceilings.
+    allowed_license_classes: tuple[str, ...] | None = None
+    allowed_visibilities: tuple[str, ...] | None = None
     llm_api_key: str | None = None  # per-key BYO binding; never logged
     rate_limit_per_minute: int | None = None
     # Defaults to key_id so a backend with nothing to tell apart, such as the
@@ -83,6 +93,45 @@ class AuthContext:
     def limiter_key(self) -> str:
         """What the rate limiter counts against."""
         return self.rate_limit_id or self.key_id
+
+    def resolve_license_classes(self, requested: Sequence[str] | None = None) -> list[str] | None:
+        """Intersect caller-requested license_classes with this identity's ceiling.
+
+        Returns ``None`` only when both the identity ceiling and the caller request
+        are unrestricted. Returns ``[]`` (fail-closed) whenever the intersection is empty.
+        """
+        if self.allowed_license_classes is None:
+            if requested is None:
+                return None
+            return list(_normalize_allowlist(requested))
+        ceiling = set(_normalize_allowlist(self.allowed_license_classes))
+        if requested is None:
+            return sorted(ceiling)
+        requested_set = set(_normalize_allowlist(requested))
+        return sorted(ceiling & requested_set)
+
+    def resolve_visibilities(self, requested: Sequence[str] | None = None) -> list[str] | None:
+        """Intersect caller-requested visibilities with this identity's ceiling.
+
+        Returns ``None`` only when both the identity ceiling and the caller request
+        are unrestricted. Returns ``[]`` (fail-closed) whenever the intersection is empty.
+        """
+        if self.allowed_visibilities is None:
+            if requested is None:
+                return None
+            return list(_normalize_allowlist(requested))
+        ceiling = set(_normalize_allowlist(self.allowed_visibilities))
+        if requested is None:
+            return sorted(ceiling)
+        requested_set = set(_normalize_allowlist(requested))
+        return sorted(ceiling & requested_set)
+
+
+#: Active caller AuthContext for the current async task (set by ASGI/MCP auth
+#: middleware so MCP tool callables can enforce per-tool scopes and ceilings).
+current_auth_context: ContextVar[AuthContext | None] = ContextVar(
+    "current_auth_context", default=None
+)
 
 
 class AuthBackend(ABC):
@@ -155,6 +204,19 @@ class StaticKeyBackend(AuthBackend):
             raise RuntimeError(
                 "SCI_RAG_API_KEYS must be a non-empty JSON object of key -> settings."
             )
+        unrestricted_vis = sum(
+            1
+            for entry in parsed.values()
+            if isinstance(entry, dict) and entry.get("allowed_visibilities") is None
+        )
+        if unrestricted_vis:
+            log.warning(
+                "static_key_unrestricted_visibility",
+                count=unrestricted_vis,
+                note="One or more static API keys omit 'allowed_visibilities' (unrestricted, "
+                "including visibility='internal' documents). Set 'allowed_visibilities': "
+                "['external'] on any key shared outside internal users.",
+            )
         return cls(keys=parsed)
 
     def authenticate(self, token: str | None) -> AuthContext:
@@ -175,11 +237,21 @@ class StaticKeyBackend(AuthBackend):
                 headers={"WWW-Authenticate": "Bearer"},
             )
         scopes = tuple(entry.get("scopes") or ALL_SCOPES)
+        raw_licenses = entry.get("allowed_license_classes")
+        allowed_license_classes = (
+            _normalize_allowlist(raw_licenses) if raw_licenses is not None else None
+        )
+        raw_visibilities = entry.get("allowed_visibilities")
+        allowed_visibilities = (
+            _normalize_allowlist(raw_visibilities) if raw_visibilities is not None else None
+        )
         return AuthContext(
             # A short label a human can read in a log without it being the key.
             key_id=f"key:{token[:6]}...",
             rate_limit_id=limiter_identity(token),
             scopes=scopes,
+            allowed_license_classes=allowed_license_classes,
+            allowed_visibilities=allowed_visibilities,
             llm_api_key=entry.get("llm_api_key"),
             rate_limit_per_minute=entry.get(
                 "rate_limit_per_minute", self.default_rate_limit_per_minute

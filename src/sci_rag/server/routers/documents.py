@@ -59,6 +59,7 @@ async def list_documents(
         source=source,
         theme=normalized_theme,
         license_class=license_class,
+        visibilities=auth.resolve_visibilities(),
     )
     return DocumentListResponse(
         documents=[_summary(d) for d in documents],
@@ -89,9 +90,15 @@ async def get_document(
             for part in item.split(",")
             if part.strip()
         ]
-    document, chunks = await service.get_document(document_id, license_classes=allowed)
-    previews_restricted = allowed is not None and document.license_class.strip().lower() not in set(
-        allowed
+    effective_licenses = auth.resolve_license_classes(allowed)
+    document, chunks = await service.get_document(
+        document_id,
+        license_classes=effective_licenses,
+        visibilities=auth.resolve_visibilities(),
+    )
+    previews_restricted = (
+        effective_licenses is not None
+        and document.license_class.strip().lower() not in set(effective_licenses)
     )
     return DocumentDetail(
         **_summary(document).model_dump(),
