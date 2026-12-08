@@ -67,13 +67,20 @@ jobs:
           echo "pinned_image=${PINNED}" >> "$GITHUB_OUTPUT"
           echo "Built and pushed ${PINNED}"
 
-      - name: Update Cloud Run service and ops job
+      - name: Update ops job and run database migrations
         run: |
-          gcloud run services update "${CLOUD_RUN_SERVICE}" \
+          gcloud run jobs update "${CLOUD_RUN_JOB}" \
             --project="${GCP_PROJECT}" \
             --region="${GCP_REGION}" \
             --image="${{ steps.build.outputs.pinned_image }}"
-          gcloud run jobs update "${CLOUD_RUN_JOB}" \
+          gcloud run jobs execute "${CLOUD_RUN_JOB}" \
+            --project="${GCP_PROJECT}" \
+            --region="${GCP_REGION}" \
+            --wait
+
+      - name: Update Cloud Run service
+        run: |
+          gcloud run services update "${CLOUD_RUN_SERVICE}" \
             --project="${GCP_PROJECT}" \
             --region="${GCP_REGION}" \
             --image="${{ steps.build.outputs.pinned_image }}"
