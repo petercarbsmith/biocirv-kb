@@ -1,0 +1,34 @@
+{
+  "default_action": "deny",
+  "domains": {
+    "lbl.gov": {
+      "scopes": [
+        "retrieval:query",
+        "retrieval:answer",
+        "corpus:read"
+      ],
+      "allowed_visibilities": null,
+      "allowed_license_classes": null,
+      "rate_limit_per_minute": 120,
+      "require_hd_match": true
+    }
+  },
+  "emails": {
+    "collaborator@example.edu": {
+      "scopes": [
+        "retrieval:query",
+        "retrieval:answer",
+        "corpus:read"
+      ],
+      "allowed_visibilities": [
+        "external"
+      ],
+      "allowed_license_classes": [
+        "public",
+        "open_commercial",
+        "open_noncommercial"
+      ],
+      "rate_limit_per_minute": 30
+    }
+  }
+}
