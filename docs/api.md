@@ -26,7 +26,34 @@ The operator configures keys as a JSON map in `SCI_RAG_API_KEYS`:
 | `corpus:read` | document catalog and `/v1/status` |
 | `byo_llm` | may supply `llm_api_key` per request |
 
-With no keys configured, the server runs **open** and warns loudly at startup; that is for localhost development only. `GET /health` and `GET /v1/corpus-manifest` never require auth.
+With no keys configured, the server runs **open** and warns loudly at startup; that is for localhost development only. Startup fails closed if any document has `visibility="internal"` and no auth backend is configured. `GET /health` and `GET /v1/corpus-manifest` never require auth (`corpus-manifest` counts `visibility="external"` documents only).
+
+### Identity-bound visibility and license ceilings
+
+Both static keys in `SCI_RAG_API_KEYS` and OAuth 2.1 policy entries can bind two orthogonal server-side ceilings:
+
+* `allowed_visibilities`: controls document **existence** (`"external"` vs. `"internal"`). A caller lacking `"internal"` never sees `visibility="internal"` documents in catalog listings, stats, citations, entity lookups, or retrieval, and receives `404` on direct `GET /v1/documents/{id}`.
+* `allowed_license_classes`: controls **content access** (`public`, `open_commercial`, `open_noncommercial`, `restricted`, `unknown`). Caller-supplied `license_classes` filters are intersected with this ceiling (callers can narrow, never widen; an empty intersection returns zero results). For `visibility="external"` + `license_class="restricted"` papers, external callers can still inspect bibliographic metadata and DOI (`previews_restricted: true`) while chunk previews, answers, and verbatim knowledge-graph quotes are withheld.
+
+```json
+{
+  "external-app-key": {
+    "scopes": ["retrieval:query", "retrieval:answer", "corpus:read"],
+    "allowed_visibilities": ["external"],
+    "allowed_license_classes": ["public", "open_commercial", "open_noncommercial"],
+    "rate_limit_per_minute": 60
+  }
+}
+```
+
+### MCP OAuth 2.1 with built-in Google OIDC
+
+For collaborator MCP clients (Claude Code, Antigravity, local MCP clients), you can enable built-in OAuth 2.1 + PKCE + Dynamic Client Registration (DCR) backed by Google OIDC alongside `SCI_RAG_API_KEYS`:
+
+1. Set `SCI_RAG_OAUTH_ISSUER_URL`, `SCI_RAG_OAUTH_CLIENT_ID`, `SCI_RAG_OAUTH_CLIENT_SECRET`, `SCI_RAG_OAUTH_JWT_KEYS` (JSON map of `kid` to 32+ byte HS256 secret), and `SCI_RAG_OAUTH_POLICY` (fail-closed JSON mapping verified domains/emails to scopes and ceilings). Partial OAuth configuration raises an error at startup rather than falling back to open mode.
+2. Root-level discovery endpoints (`/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authorization-server`), `/register`, `/authorize`, `/token`, `/revoke`, and `/oauth/callback` are mounted automatically.
+3. Unauthenticated requests to `/mcp` receive `401` with `WWW-Authenticate: Bearer resource_metadata="..."`. Clients register a loopback redirect URI (`http://127.0.0.1:*`, `http://localhost:*`, or `http://[::1]:*` by default; optional remote `https://` connectors via `SCI_RAG_OAUTH_ALLOWED_REDIRECT_URIS`), sign in through Google (`openid email`), and receive short-lived RFC 8707 resource-bound JWT access tokens (30 min default) plus PostgreSQL-backed rotated refresh tokens with family reuse detection.
+4. Machine clients (such as a Streamlit frontend or CI job) continue authenticating via `SCI_RAG_API_KEYS` and `X-API-Key` through `CompositeAuthBackend`.
 
 ## Errors
 

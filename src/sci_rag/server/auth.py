@@ -34,12 +34,16 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import structlog
 from fastapi import Depends, Request
 from fastapi.security.utils import get_authorization_scheme_param
 
 from sci_rag.server.errors import ApiError
+
+if TYPE_CHECKING:
+    from sci_rag.server.oauth_tokens import OAuthTokenManager
 
 log = structlog.get_logger(__name__)
 
@@ -274,6 +278,103 @@ class StaticKeyBackend(AuthBackend):
             )
 
 
+def _www_authenticate(resource_metadata_url: str | None) -> str:
+    if resource_metadata_url:
+        return f'Bearer resource_metadata="{resource_metadata_url}"'
+    return "Bearer"
+
+
+@dataclass
+class OAuthJwtBackend(AuthBackend):
+    """Validates stateless OAuth 2.1 JWT access tokens minted by ``OAuthTokenManager``."""
+
+    token_manager: OAuthTokenManager
+    resource_metadata_url: str | None = None
+    _limiter: _MinuteWindowLimiter = field(default_factory=_MinuteWindowLimiter)
+
+    def authenticate(self, token: str | None) -> AuthContext:
+        www_auth = _www_authenticate(self.resource_metadata_url)
+        if not token:
+            raise ApiError(
+                401,
+                "missing_token",
+                "Authentication required",
+                "Authenticate via OAuth 2.1 Bearer token.",
+                headers={"WWW-Authenticate": www_auth},
+            )
+        verified = self.token_manager.verify_access_token(token)
+        if verified is None:
+            raise ApiError(
+                401,
+                "invalid_token",
+                "Invalid or expired access token",
+                headers={"WWW-Authenticate": www_auth},
+            )
+        return verified.auth_context
+
+    def check_rate(self, context: AuthContext) -> None:
+        if not context.rate_limit_per_minute:
+            return
+        allowed, retry_after = self._limiter.allow(
+            context.limiter_key, context.rate_limit_per_minute
+        )
+        if not allowed:
+            raise ApiError(
+                429,
+                "rate_limited",
+                "Rate limit exceeded",
+                f"This identity allows {context.rate_limit_per_minute} requests per minute.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+
+@dataclass
+class CompositeAuthBackend(AuthBackend):
+    """Tries multiple auth backends in order (e.g., OAuth JWT + Static API Keys)."""
+
+    backends: tuple[AuthBackend, ...]
+    resource_metadata_url: str | None = None
+    _limiter: _MinuteWindowLimiter = field(default_factory=_MinuteWindowLimiter)
+
+    def authenticate(self, token: str | None) -> AuthContext:
+        www_auth = _www_authenticate(self.resource_metadata_url)
+        if not token:
+            raise ApiError(
+                401,
+                "missing_token",
+                "Authentication required",
+                "Send an OAuth 2.1 Bearer token or configured API key.",
+                headers={"WWW-Authenticate": www_auth},
+            )
+        for backend in self.backends:
+            try:
+                return backend.authenticate(token)
+            except ApiError as exc:
+                if exc.status != 401:
+                    raise
+        raise ApiError(
+            401,
+            "invalid_token",
+            "Invalid credentials",
+            headers={"WWW-Authenticate": www_auth},
+        )
+
+    def check_rate(self, context: AuthContext) -> None:
+        if not context.rate_limit_per_minute:
+            return
+        allowed, retry_after = self._limiter.allow(
+            context.limiter_key, context.rate_limit_per_minute
+        )
+        if not allowed:
+            raise ApiError(
+                429,
+                "rate_limited",
+                "Rate limit exceeded",
+                f"This credential allows {context.rate_limit_per_minute} requests per minute.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+
 def build_auth_backend(api_keys_json: str | None, *, cors_origins: str = "*") -> AuthBackend:
     if api_keys_json:
         if cors_origins.strip() == "*":
@@ -340,6 +441,9 @@ def require_scopes(*scopes: str):  # type: ignore[no-untyped-def]
                     "insufficient_scope",
                     "Insufficient scope",
                     f"This operation requires the {scope!r} scope.",
+                    headers={
+                        "WWW-Authenticate": f'Bearer error="insufficient_scope", scope="{scope}"'
+                    },
                 )
         backend.check_rate(context)
         return context

@@ -8,6 +8,22 @@ Notable changes to sci-rag-kit. The format follows
 
 ### Added
 
+- **Orthogonal document visibility (`Document.visibility`) and identity-bound access ceilings.**
+  Added migration `0008_document_visibility` (`external` vs. `internal`), server-side
+  `allowed_visibilities` and `allowed_license_classes` ceilings on `AuthContext` and
+  `StaticKeyBackend`, full-surface enforcement across REST and all 8 MCP tools (including
+  mixed-tier `KgEntity.description` redaction, scoped entity/relationship queries,
+  visibility-scoped `stats()` and `/v1/corpus-manifest`, and hidden internal citation DOIs).
+- **Built-in MCP OAuth 2.1 with Google OIDC (`mcp.server.auth`).** Added migration
+  `0009_oauth_state` (PostgreSQL multi-replica store with atomic single-use auth states/codes,
+  refresh-token family reuse detection, and bounded batch TTL pruning), fail-closed
+  `OAuthPolicy` (Workspace `hd` + explicit email allowlist), `OAuthTokenManager` (HS256 `kid`
+  dual-key rotation + RFC 8707 resource binding), strict loopback-only DCR `redirect_uri`
+  validation with rate limiting and metadata/row caps, and `CompositeAuthBackend` so
+  OAuth JWTs and `StaticKeyBackend` (`X-API-Key`) coexist cleanly.
+- **Fail-closed startup guards.** Partial `SCI_RAG_OAUTH_*` configuration now raises
+  `RuntimeError` at startup instead of falling back to open mode, and `OpenBackend` refuses
+  lifespan startup when any `visibility="internal"` document exists in the database.
 - **Grounded `strict` and `synthesis` answer modes (`DomainConfig.answer`).** Domains
   and callers can select `strict` (default, `domain/prompts/answer.md`) or `synthesis`
   (`domain/prompts/answer_synthesis.md`) with independent per-mode `top_k` and
