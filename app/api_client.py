@@ -10,6 +10,7 @@ import json
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -205,6 +206,50 @@ class StreamResult:
 
 def _headers(api_key: str) -> dict[str, str]:
     return {"X-API-Key": api_key}
+
+
+def resolve_figure_image_url(api_url: str, image_url: str | None) -> str | None:
+    """Resolve a figure image URL against ``api_url``, rejecting cross-origin targets.
+
+    Keeping fetches restricted to ``api_url`` ensures ``X-API-Key`` is never
+    forwarded to an arbitrary external host.
+    """
+    if not isinstance(image_url, str):
+        return None
+    cleaned = image_url.strip()
+    if not cleaned:
+        return None
+    base = api_url.rstrip("/")
+    if cleaned.startswith("/") and not cleaned.startswith("//"):
+        return f"{base}{cleaned}"
+    parsed_target = urlparse(cleaned)
+    parsed_base = urlparse(base)
+    if (
+        parsed_target.scheme in {"http", "https"}
+        and parsed_target.scheme == parsed_base.scheme
+        and parsed_target.netloc == parsed_base.netloc
+    ):
+        return cleaned
+    return None
+
+
+def fetch_figure_image(
+    api_url: str,
+    api_key: str,
+    image_url: str | None,
+    *,
+    timeout: float = 15.0,
+) -> bytes | None:
+    """Fetch authenticated figure image bytes from the API, returning None on failure."""
+    resolved = resolve_figure_image_url(api_url, image_url)
+    if not resolved:
+        return None
+    try:
+        resp = httpx.get(resolved, headers=_headers(api_key), timeout=timeout)
+        resp.raise_for_status()
+        return resp.content or None
+    except Exception:
+        return None
 
 
 def _scope_compatible(

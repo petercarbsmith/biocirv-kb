@@ -39,14 +39,17 @@ from api_client import (  # noqa: E402
     build_history_payload,
     call_answer_sync,
     fetch_all_documents,
+    fetch_figure_image,
     fetch_status,
     stream_answer_deltas,
     trace_hit_count,
     translate_error,
 )
 from citations_ui import (  # noqa: E402
+    CondensedCitations,
     condense_citations,
     format_answer_with_tooltips,
+    plan_inline_figure_blocks,
     render_evidence_rail_html,
 )
 from corpus_browser import render_corpus_browser  # noqa: E402
@@ -157,6 +160,11 @@ def _cached_documents(api_url: str, api_key: str) -> list[dict[str, Any]]:
     return fetch_all_documents(api_url, api_key)
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_figure_image(api_url: str, api_key: str, image_url: str) -> bytes | None:
+    return fetch_figure_image(api_url, api_key, image_url)
+
+
 @st.cache_data(show_spinner=False)
 def _cached_snapshot() -> dict[str, Any]:
     return load_kg_snapshot()
@@ -245,6 +253,42 @@ def _render_assistant_extras(message: dict[str, Any]) -> None:
         )
 
 
+def _render_answer_with_inline_figures(
+    content: str,
+    citations: list[dict[str, Any]],
+    condensed: CondensedCitations,
+    *,
+    message_key: str,
+    slot: Any | None = None,
+) -> None:
+    """Render formatted answer prose, interleaving cited figure images right after their paragraph."""
+    planned, fallback = plan_inline_figure_blocks(content, citations, condensed=condensed)
+    has_inline = any(figs for _para, figs in planned) or bool(fallback)
+
+    def _draw() -> None:
+        if not has_inline:
+            formatted = format_answer_with_tooltips(content, condensed, message_key=message_key)
+            st.markdown(formatted, unsafe_allow_html=True)
+            return
+        for para, figs in planned:
+            formatted = format_answer_with_tooltips(para, condensed, message_key=message_key)
+            st.markdown(formatted, unsafe_allow_html=True)
+            for fig in figs:
+                img_bytes = _cached_figure_image(API_URL, API_KEY, fig.image_url)
+                if img_bytes:
+                    st.image(img_bytes, caption=fig.caption, use_container_width=True)
+        for fig in fallback:
+            img_bytes = _cached_figure_image(API_URL, API_KEY, fig.image_url)
+            if img_bytes:
+                st.image(img_bytes, caption=fig.caption, use_container_width=True)
+
+    if slot is not None:
+        with slot.container():
+            _draw()
+    else:
+        _draw()
+
+
 def _render_assistant_turn(message: dict[str, Any], *, message_key: str) -> None:
     """Render a completed assistant answer with superscript tooltips and side evidence rail."""
     citations: list[dict[str, Any]] = message.get("citations") or []
@@ -255,8 +299,9 @@ def _render_assistant_turn(message: dict[str, Any], *, message_key: str) -> None
     if has_evidence:
         ans_col, rail_col = st.columns([1.95, 1.05], gap="medium")
         with ans_col, st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
-            formatted = format_answer_with_tooltips(content, condensed, message_key=message_key)
-            st.markdown(formatted, unsafe_allow_html=True)
+            _render_answer_with_inline_figures(
+                content, citations, condensed, message_key=message_key
+            )
             _render_assistant_extras(message)
         with rail_col:
             st.markdown(
@@ -449,10 +494,13 @@ def _execute_query(
                     interrupted=False,
                 )
                 condensed = _populate_rail(msg)
-                formatted = format_answer_with_tooltips(
-                    msg["content"], condensed, message_key=msg_key
+                _render_answer_with_inline_figures(
+                    msg["content"],
+                    msg["citations"],
+                    condensed,
+                    message_key=msg_key,
+                    slot=body_slot,
                 )
-                body_slot.markdown(formatted, unsafe_allow_html=True)
                 _render_assistant_extras(msg)
                 st.session_state.messages[msg_idx] = msg
                 return
@@ -491,8 +539,13 @@ def _execute_query(
         )
         condensed = _populate_rail(msg)
         if condensed.by_original_index:
-            formatted = format_answer_with_tooltips(msg["content"], condensed, message_key=msg_key)
-            body_slot.markdown(formatted, unsafe_allow_html=True)
+            _render_answer_with_inline_figures(
+                msg["content"],
+                msg["citations"],
+                condensed,
+                message_key=msg_key,
+                slot=body_slot,
+            )
         _render_assistant_extras(msg)
         st.session_state.messages[msg_idx] = msg
 

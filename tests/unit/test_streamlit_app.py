@@ -22,14 +22,17 @@ from api_client import (  # noqa: E402
     build_answer_payload,
     build_history_payload,
     citation_url,
+    fetch_figure_image,
     parse_sse_lines,
     render_citation_line,
+    resolve_figure_image_url,
     stream_answer_deltas,
     trace_hit_count,
 )
 from citations_ui import (  # noqa: E402
     condense_citations,
     format_answer_with_tooltips,
+    plan_inline_figure_blocks,
     render_evidence_rail_html,
 )
 from explore_state import (  # noqa: E402
@@ -926,3 +929,117 @@ def test_entity_prefill_does_not_auto_submit_and_sets_scroll_cue() -> None:
     assert "Draft question in chat" in html
     assert 'textarea[aria-label="Ask the knowledge base"]' in html
     assert "Copy prompt manually:" in html
+
+
+def test_evidence_rail_css_is_sticky_on_desktop() -> None:
+    assert '[data-testid="stHorizontalBlock"]:has(.ev-rail)' in APP_CSS
+    assert '[data-testid="stColumn"]:has(.ev-rail)' in APP_CSS
+    assert "position: sticky;" in APP_CSS
+    assert "max-height: calc(100vh - 2.5rem);" in APP_CSS
+    assert "@media (max-width: 768px)" in APP_CSS
+
+
+def test_resolve_and_fetch_figure_image_rejects_cross_origin(monkeypatch: Any) -> None:
+    base = "https://api.biocirv.test"
+    assert (
+        resolve_figure_image_url(base, "/v1/figures/fig-1/image")
+        == "https://api.biocirv.test/v1/figures/fig-1/image"
+    )
+    assert (
+        resolve_figure_image_url(base, "https://api.biocirv.test/v1/figures/fig-1/image")
+        == "https://api.biocirv.test/v1/figures/fig-1/image"
+    )
+    assert resolve_figure_image_url(base, "https://evil.example/v1/figures/fig-1/image") is None
+    assert resolve_figure_image_url(base, "//evil.example/img.png") is None
+    assert resolve_figure_image_url(base, "   ") is None
+    assert resolve_figure_image_url(base, None) is None
+
+    seen_headers: list[dict[str, str]] = []
+
+    def _fake_get(url: str, *, headers: dict[str, str], timeout: float) -> Any:
+        seen_headers.append(headers)
+        req = httpx.Request("GET", url)
+        if "missing" in url:
+            return httpx.Response(404, request=req)
+        return httpx.Response(200, content=b"\x89PNG\r\n\x1a\n", request=req)
+
+    monkeypatch.setattr("api_client.httpx.get", _fake_get)
+    data = fetch_figure_image(base, "secret-key", "/v1/figures/fig-1/image")
+    assert data == b"\x89PNG\r\n\x1a\n"
+    assert seen_headers == [{"X-API-Key": "secret-key"}]
+
+    # Cross-origin URL never triggers an HTTP request
+    assert fetch_figure_image(base, "secret-key", "https://evil.example/x.png") is None
+    assert len(seen_headers) == 1
+
+    # 404 degrades cleanly to None
+    assert fetch_figure_image(base, "secret-key", "/v1/figures/missing/image") is None
+
+
+def test_plan_inline_figure_blocks_interleaves_dedupes_and_falls_back() -> None:
+    citations = [
+        {
+            "index": 1,
+            "document_id": "doc-a",
+            "title": "Almond Shell Study",
+            "license_class": "public",
+            "cited": True,
+            "is_figure": False,
+        },
+        {
+            "index": 2,
+            "document_id": "doc-b",
+            "title": "Pyrolysis Yield Curves",
+            "license_class": "public",
+            "cited": True,
+            "is_figure": True,
+            "figure_label": "Figure 3",
+            "page_number": 7,
+            "image_url": "/v1/figures/fig-3/image",
+        },
+        {
+            "index": 3,
+            "document_id": "doc-c",
+            "title": "Uncited Diagram",
+            "license_class": "public",
+            "cited": False,
+            "is_figure": True,
+            "figure_label": "Figure 9",
+            "page_number": 12,
+            "image_url": "/v1/figures/fig-9/image",
+        },
+        {
+            "index": 4,
+            "document_id": "doc-d",
+            "title": "Fallback Chart",
+            "license_class": "public",
+            "cited": True,
+            "is_figure": True,
+            "figure_label": "Figure 2A",
+            "page_number": 4,
+            "image_url": "/v1/figures/fig-2a/image",
+        },
+    ]
+    answer = (
+        "Almond shells have high lignin [1].\n\n"
+        "Bio-oil yields peak near 500 C [2].\n\n"
+        "Re-referencing the same curve [2] should not duplicate the image."
+    )
+    condensed = condense_citations(answer, citations)
+    planned, fallback = plan_inline_figure_blocks(answer, citations, condensed=condensed)
+
+    assert len(planned) == 3
+    assert planned[0][1] == []
+    assert len(planned[1][1]) == 1
+    fig = planned[1][1][0]
+    assert fig.original_index == 2
+    assert fig.display_index == 2
+    assert fig.image_url == "/v1/figures/fig-3/image"
+    assert fig.caption == "[2] Figure 3 (p. 7) - Pyrolysis Yield Curves"
+    # Second mention of [2] does not duplicate the figure
+    assert planned[2][1] == []
+    # Uncited Figure 9 is skipped; cited-but-unmatched Figure 2A lands in fallback
+    # (renumbered to display index [3] by condense_citations since index 3 was uncited)
+    assert [f.original_index for f in fallback] == [4]
+    assert fallback[0].display_index == 3
+    assert fallback[0].caption == "[3] Figure 2A (p. 4) - Fallback Chart"
