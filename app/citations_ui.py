@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,7 +21,7 @@ from styles import license_pill_html
 _CITATION_CLUSTER_RE = re.compile(r"(?:\[\d+(?:\s*,\s*\d+)*\])+(?!\(|:)")
 _SINGLE_BRACKET_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 _SINGLE_NUM_RE = re.compile(r"\d+")
-_FENCE_SPLIT_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
+_FENCE_SPLIT_RE = re.compile(r"(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)")
 _BLOCKQUOTE_RESTORE_RE = re.compile(r"(?m)^([ \t]*)&gt;(?=[ \t])")
 
 _EXCERPT_ALLOWED_LICENSES = frozenset(
@@ -501,3 +502,142 @@ def render_evidence_rail_html(
         f"{uncited_html}"
         f"</div>"
     )
+
+
+@dataclass(frozen=True)
+class InlineFigure:
+    """A cited figure ready to render inline alongside the answer paragraph."""
+
+    display_index: int
+    original_index: int
+    image_url: str
+    caption: str
+    figure_label: str | None = None
+    page_number: int | None = None
+    title: str = "Untitled"
+
+
+def _split_markdown_paragraphs(text: str) -> list[str]:
+    """Split Markdown into paragraph blocks on blank lines without splitting fenced code."""
+    blocks: list[str] = []
+    current: list[str] = []
+    fence_marker: str | None = None
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if fence_marker is None and (stripped.startswith("```") or stripped.startswith("~~~")):
+            fence_marker = stripped[:3]
+            current.append(line)
+            continue
+        if fence_marker is not None and stripped.startswith(fence_marker):
+            fence_marker = None
+            current.append(line)
+            continue
+        if fence_marker is None and not stripped:
+            if current:
+                blocks.append("\n".join(current))
+                current = []
+        else:
+            current.append(line)
+    if current:
+        blocks.append("\n".join(current))
+    return blocks
+
+
+def _format_figure_caption(
+    display_index: int,
+    *,
+    figure_label: str | None,
+    page_number: int | None,
+    title: str,
+) -> str:
+    label = (figure_label or "").strip() or "Figure"
+    page_part = f" (p. {page_number})" if isinstance(page_number, int) else ""
+    clean_title = _clean_single_line(title) or "Untitled"
+    return f"[{display_index}] {label}{page_part} - {clean_title}"
+
+
+def plan_inline_figure_blocks(
+    answer_text: str,
+    citations: list[dict[str, Any]],
+    *,
+    condensed: CondensedCitations | None = None,
+    allowed_license_classes: Iterable[str] | None = None,
+) -> tuple[list[tuple[str, list[InlineFigure]]], list[InlineFigure]]:
+    """Pair answer paragraphs with cited figures so each figure renders once inline.
+
+    Only reproduces figures whose ``license_class`` permits excerpt/content reproduction
+    (matching the evidence rail's restricted-source policy) and, when
+    ``allowed_license_classes`` is provided, belongs to the active scope.
+
+    Returns ``(paragraph_blocks, fallback_figures)`` where ``paragraph_blocks`` is a list
+    of ``(paragraph_markdown, figures_for_paragraph)`` and ``fallback_figures`` contains
+    any ``cited=True`` figure citations that were not matched to a specific paragraph.
+    """
+    allowed_set: set[str] | None = (
+        {str(x).strip().lower() for x in allowed_license_classes}
+        if allowed_license_classes is not None
+        else None
+    )
+    figures_by_orig: dict[int, tuple[InlineFigure, bool]] = {}
+    for raw in citations or []:
+        if not raw.get("is_figure"):
+            continue
+        license_class = str(raw.get("license_class") or "unknown").strip().lower()
+        if not _is_excerpt_allowed(license_class):
+            continue
+        if allowed_set is not None and license_class not in allowed_set:
+            continue
+        image_url = raw.get("image_url")
+        if not isinstance(image_url, str) or not image_url.strip():
+            continue
+        orig_idx = raw.get("index")
+        if not isinstance(orig_idx, int) or orig_idx < 1 or orig_idx in figures_by_orig:
+            continue
+        if condensed is not None:
+            if orig_idx not in condensed.by_original_index:
+                continue
+            display_idx = condensed.by_original_index[orig_idx][0].display_index
+        else:
+            display_idx = orig_idx
+        fig_label = raw.get("figure_label")
+        clean_label = (
+            str(fig_label).strip() if isinstance(fig_label, str) and fig_label.strip() else None
+        )
+        page_num = raw.get("page_number") if isinstance(raw.get("page_number"), int) else None
+        title = _clean_single_line(raw.get("title")) or "Untitled"
+        fig = InlineFigure(
+            display_index=display_idx,
+            original_index=orig_idx,
+            image_url=image_url.strip(),
+            caption=_format_figure_caption(
+                display_idx,
+                figure_label=clean_label,
+                page_number=page_num,
+                title=title,
+            ),
+            figure_label=clean_label,
+            page_number=page_num,
+            title=title,
+        )
+        figures_by_orig[orig_idx] = (fig, bool(raw.get("cited")))
+
+    paragraphs = _split_markdown_paragraphs(answer_text)
+    if not figures_by_orig:
+        return ([(p, []) for p in paragraphs], [])
+
+    placed: set[int] = set()
+    planned: list[tuple[str, list[InlineFigure]]] = []
+    for para in paragraphs:
+        para_figs: list[InlineFigure] = []
+        for idx in _appearance_order(para):
+            if idx in figures_by_orig and idx not in placed:
+                para_figs.append(figures_by_orig[idx][0])
+                placed.add(idx)
+        planned.append((para, para_figs))
+
+    fallback: list[InlineFigure] = [
+        fig
+        for orig_idx, (fig, is_cited) in figures_by_orig.items()
+        if is_cited and orig_idx not in placed
+    ]
+    return planned, fallback

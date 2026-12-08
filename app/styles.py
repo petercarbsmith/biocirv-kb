@@ -467,6 +467,14 @@ APP_CSS = """
   }
 
   /* Side-by-Side Sources & Evidence Rail */
+  [data-testid="stHorizontalBlock"]:has(.ev-rail) {
+    align-items: flex-start;
+  }
+  [data-testid="stColumn"]:has(.ev-rail) {
+    position: sticky;
+    top: 1rem;
+    align-self: flex-start;
+  }
   .ev-rail {
     background: #ffffff;
     border: 1px solid #e4eae5;
@@ -474,6 +482,19 @@ APP_CSS = """
     padding: 0.85rem 0.95rem;
     margin-bottom: 0.75rem;
     box-shadow: 0 1px 3px rgba(28, 43, 34, 0.04);
+    max-height: calc(100vh - 2.5rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  @media (max-width: 768px) {
+    [data-testid="stColumn"]:has(.ev-rail) {
+      position: static;
+    }
+    .ev-rail {
+      max-height: none;
+      overflow-y: visible;
+    }
   }
   .ev-rail-head {
     display: flex;
