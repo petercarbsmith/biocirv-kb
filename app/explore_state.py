@@ -23,6 +23,17 @@ def parse_bool_flag(raw: str | None, *, default: bool = False) -> bool:
     return cleaned in _TRUTHY_FLAGS
 
 
+def resolve_default_include_restricted(
+    raw: str | None,
+    *,
+    demo_safe: bool = False,
+) -> bool:
+    """Resolve the initial restricted-scope default, always failing closed in Demo Safe Mode."""
+    if demo_safe:
+        return False
+    return parse_bool_flag(raw, default=False)
+
+
 def view_labels(*, demo_safe: bool = False) -> list[str]:
     """Return the top-level view labels; both views remain available in safe mode."""
     _ = demo_safe

@@ -60,6 +60,7 @@ from explore_state import (  # noqa: E402
     on_theme_question,
     parse_bool_flag,
     queue_ask,
+    resolve_default_include_restricted,
     view_labels,
 )
 from kg_explorer import load_kg_snapshot, render_kg_explorer_html  # noqa: E402
@@ -109,8 +110,9 @@ API_KEY: str = _read_config("BIOCIRV_API_KEY")
 DEMO_SAFE_MODE: bool = parse_bool_flag(_read_config("DEMO_SAFE_MODE", "0"))
 # Dev/internal override for initial restricted-paper scope (fails closed to False when unset).
 # Coordinate with the upcoming auth PR so restricted access is gated before public deployment.
-DEFAULT_INCLUDE_RESTRICTED: bool = parse_bool_flag(
-    _read_config("BIOCIRV_DEFAULT_INCLUDE_RESTRICTED", "0")
+DEFAULT_INCLUDE_RESTRICTED: bool = resolve_default_include_restricted(
+    _read_config("BIOCIRV_DEFAULT_INCLUDE_RESTRICTED", "0"),
+    demo_safe=DEMO_SAFE_MODE,
 )
 
 if not API_URL or not API_KEY:
@@ -540,6 +542,11 @@ st.markdown(
 
 if DEMO_SAFE_MODE:
     st.info("Demo Safe Mode active (synchronous answers, knowledge graph hidden).")
+elif DEFAULT_INCLUDE_RESTRICTED:
+    st.warning(
+        "Institutional (restricted) sources are enabled by default via "
+        "`BIOCIRV_DEFAULT_INCLUDE_RESTRICTED`. Unset this flag before public deployment."
+    )
 
 tabs = st.tabs(
     view_labels(demo_safe=DEMO_SAFE_MODE),

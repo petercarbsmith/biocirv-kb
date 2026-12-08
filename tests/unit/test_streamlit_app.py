@@ -45,6 +45,7 @@ from explore_state import (  # noqa: E402
     on_theme_question,
     parse_bool_flag,
     queue_ask,
+    resolve_default_include_restricted,
     view_labels,
 )
 from kg_explorer import load_kg_snapshot, render_kg_explorer_html  # noqa: E402
@@ -870,6 +871,10 @@ def test_parse_bool_flag_fails_closed_by_default() -> None:
     assert parse_bool_flag(None, default=True) is True
     assert parse_bool_flag("", default=True) is True
     assert parse_bool_flag("0", default=True) is False
+
+    assert resolve_default_include_restricted("true", demo_safe=False) is True
+    assert resolve_default_include_restricted("true", demo_safe=True) is False
+    assert resolve_default_include_restricted(None, demo_safe=False) is False
 
 
 def test_kg_explorer_inspector_panel_has_bounded_scroll() -> None:
