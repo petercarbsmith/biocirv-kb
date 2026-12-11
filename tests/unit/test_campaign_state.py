@@ -69,3 +69,16 @@ def test_campaign_state_normalizes_dois_and_skips_processed_candidates(tmp_path:
 
     assert state.is_processed("10.7717/peerj.4375")
     assert not state.is_processed("10.1038/s41586-020-2649-2")
+
+
+def test_campaign_state_supports_mixed_doi_osti_and_url_keys(tmp_path: Path) -> None:
+    path = tmp_path / "state.jsonl"
+    state = CampaignState(path)
+    state.append(doi="10.7717/peerj.4375", status="discovered")
+    state.append(doi="OSTI:1987654", status="discovered")
+    state.append(doi="url:AbC123", status="discovered")
+
+    reloaded = CampaignState(path)
+    assert reloaded.processed_dois == {"10.7717/peerj.4375", "osti:1987654", "url:abc123"}
+    assert reloaded.is_processed("osti:1987654")
+    assert reloaded.is_processed("url:abc123")

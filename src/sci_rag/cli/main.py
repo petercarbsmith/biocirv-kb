@@ -225,7 +225,7 @@ def _csv(value: str | None) -> tuple[str, ...]:
 
 
 def _campaign_slug(value: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")
+    slug = re.sub(r"[^a-z0-9_]+", "-", value.casefold()).strip("-")
     if not slug:
         raise typer.BadParameter("campaign name must contain a letter or number")
     return slug[:80].rstrip("-")
@@ -1512,6 +1512,11 @@ def campaign_discover(
         "--name",
         help="Campaign directory name (derived from the input when omitted).",
     ),
+    source: str = typer.Option(
+        "openalex",
+        "--source",
+        help="Topic catalog to query: openalex or osti.",
+    ),
     mailto: str = typer.Option(
         ...,
         "--mailto",
@@ -1534,11 +1539,20 @@ def campaign_discover(
     """Discover a deduplicated DOI list and save resumable state."""
     if (topic is None) == (doi_file is None):
         raise typer.BadParameter("Provide exactly one of --topic or --doi-file.")
+    normalized_source = source.strip().lower()
+    if normalized_source not in {"openalex", "osti"}:
+        raise typer.BadParameter("--source must be 'openalex' or 'osti'.")
+    if doi_file is not None and normalized_source != "openalex":
+        raise typer.BadParameter("--source osti is only supported with --topic.")
 
     derived_name = name or topic or (doi_file.stem if doi_file is not None else "")
     campaign_dir = campaign_root / _campaign_slug(derived_name)
 
-    from sci_rag.campaigns.discovery import discover_by_dois, discover_by_topic
+    from sci_rag.campaigns.discovery import (
+        discover_by_dois,
+        discover_by_osti,
+        discover_by_topic,
+    )
     from sci_rag.campaigns.http import PoliteHttpClient
     from sci_rag.campaigns.state import CampaignState
 
@@ -1547,6 +1561,13 @@ def campaign_discover(
     async def run():  # type: ignore[no-untyped-def]
         async with PoliteHttpClient(mailto=mailto) as client:
             if topic is not None:
+                if normalized_source == "osti":
+                    return await discover_by_osti(
+                        client,
+                        topic,
+                        max_results=max_results,
+                        state=state,
+                    )
                 return await discover_by_topic(
                     client,
                     topic,
@@ -1559,6 +1580,88 @@ def campaign_discover(
 
     report = run_async(run())
     table = Table(title=f"Campaign discovery: {campaign_dir.name}")
+    table.add_column("DOI")
+    table.add_column("Year", justify="right")
+    table.add_column("Title")
+    table.add_column("Source")
+    for work in report.works:
+        table.add_row(work.doi, str(work.year or ""), work.title or "", work.source)
+    console.print(table)
+    console.print(
+        f"[green]{len(report.works)} discovered[/green], "
+        f"[yellow]{report.duplicate_records} duplicate[/yellow], "
+        f"[red]{report.malformed_records} malformed[/red], "
+        f"[cyan]{report.skipped_processed} already processed[/cyan]."
+    )
+    console.print(f"State: [bold]{state.path}[/bold]")
+
+
+@campaign_app.command("snowball")
+def campaign_snowball(
+    doi_file: Path = typer.Option(
+        ...,
+        "--doi-file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Text file with one seed DOI or DOI URL per line.",
+    ),
+    name: str | None = typer.Option(
+        None,
+        "--name",
+        help="Campaign directory name (derived from the DOI file when omitted).",
+    ),
+    direction: str = typer.Option(
+        "both",
+        "--direction",
+        help="Citation direction: both, forward, or backward.",
+    ),
+    mailto: str = typer.Option(
+        ...,
+        "--mailto",
+        envvar="SCI_RAG_CAMPAIGN_MAILTO",
+        help="Contact email sent to OpenAlex.",
+    ),
+    max_results: int = typer.Option(
+        100,
+        "--max-results",
+        min=1,
+        help="Maximum new candidates to collect from citation links.",
+    ),
+    campaign_root: Path = typer.Option(
+        Path("data/campaigns"),
+        "--campaign-root",
+        file_okay=False,
+        help="Parent directory for campaign state.",
+    ),
+) -> None:
+    """Expand seed DOIs via OpenAlex forward and backward citations."""
+    normalized_direction = direction.strip().lower()
+    if normalized_direction not in {"both", "forward", "backward"}:
+        raise typer.BadParameter("--direction must be 'both', 'forward', or 'backward'.")
+
+    derived_name = name or f"{doi_file.stem}-snowball"
+    campaign_dir = campaign_root / _campaign_slug(derived_name)
+
+    from sci_rag.campaigns.discovery import snowball_from_dois
+    from sci_rag.campaigns.http import PoliteHttpClient
+    from sci_rag.campaigns.state import CampaignState
+
+    state = CampaignState(campaign_dir / "state.jsonl")
+
+    async def run():  # type: ignore[no-untyped-def]
+        async with PoliteHttpClient(mailto=mailto) as client:
+            return await snowball_from_dois(
+                client,
+                doi_file,
+                direction=normalized_direction,
+                max_results=max_results,
+                state=state,
+                api_key=os.environ.get("OPENALEX_API_KEY") or None,
+            )
+
+    report = run_async(run())
+    table = Table(title=f"Campaign snowball: {campaign_dir.name}")
     table.add_column("DOI")
     table.add_column("Year", justify="right")
     table.add_column("Title")
@@ -1728,13 +1831,26 @@ def campaign_build(
 @campaign_app.command("screen")
 def campaign_screen(
     name: str = typer.Option(..., "--name", help="Campaign directory name to screen."),
-    criteria_file: Path = typer.Option(
-        ...,
+    criteria_file: Path | None = typer.Option(
+        None,
         "--criteria-file",
         exists=True,
         dir_okay=False,
         readable=True,
         help="Plain-text inclusion and exclusion criteria.",
+    ),
+    themes_file: Path | None = typer.Option(
+        None,
+        "--themes-file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Validated themes.yaml to derive geo-scoped screening criteria.",
+    ),
+    theme: str | None = typer.Option(
+        None,
+        "--theme",
+        help="Theme id in --themes-file (defaults to --name).",
     ),
     confidence_threshold: float = typer.Option(
         0.8,
@@ -1771,9 +1887,25 @@ def campaign_screen(
         raise typer.BadParameter(
             f"Campaign {campaign_dir.name!r} has no discovered works. Run campaign discover first."
         )
-    criteria = criteria_file.read_text(encoding="utf-8").strip()
-    if not criteria:
-        raise typer.BadParameter("The criteria file must not be empty.")
+    if (criteria_file is None) == (themes_file is None):
+        raise typer.BadParameter("Provide exactly one of --criteria-file or --themes-file.")
+    if criteria_file is not None:
+        criteria = criteria_file.read_text(encoding="utf-8").strip()
+        if not criteria:
+            raise typer.BadParameter("The criteria file must not be empty.")
+    else:
+        assert themes_file is not None
+        from sci_rag.campaigns.themes import build_screening_criteria, load_themes
+
+        try:
+            loaded_themes = load_themes(themes_file)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        target_theme_id = theme or name
+        matched = next((t for t in loaded_themes.themes if t.id == target_theme_id), None)
+        if matched is None:
+            raise typer.BadParameter(f"Theme {target_theme_id!r} not found in {themes_file}.")
+        criteria = build_screening_criteria(matched, loaded_themes)
     settings = get_settings()
     report_path = campaign_dir / "screening-report.json"
     report = run_async(
@@ -1880,6 +2012,449 @@ def campaign_review(
     write_screening_report(report, report_path)
     _print_screening_report(report)
     console.print(f"Report: [bold]{report_path}[/bold]")
+
+
+@campaign_app.command("plan")
+def campaign_plan(
+    themes_file: Path = typer.Option(
+        Path("domain/themes.yaml"),
+        "--themes-file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Path to the validated themes.yaml configuration.",
+    ),
+    theme: list[str] | None = typer.Option(
+        None,
+        "--theme",
+        help="Run only the named theme id (repeatable). Defaults to all themes.",
+    ),
+    mailto: str = typer.Option(
+        ...,
+        "--mailto",
+        envvar="SCI_RAG_CAMPAIGN_MAILTO",
+        help="Contact email sent to OpenAlex and OSTI.",
+    ),
+    max_results: int = typer.Option(
+        50,
+        "--max-results",
+        min=1,
+        help="Maximum candidates per query within each theme.",
+    ),
+    campaign_root: Path = typer.Option(
+        Path("data/campaigns"),
+        "--campaign-root",
+        file_okay=False,
+        help="Parent directory for per-theme campaign state.",
+    ),
+) -> None:
+    """Fan out discovery across themes using one shared rate-limited client."""
+    from sci_rag.campaigns.http import PoliteHttpClient
+    from sci_rag.campaigns.themes import load_themes, run_theme_plan
+
+    try:
+        loaded = load_themes(themes_file)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    async def run():  # type: ignore[no-untyped-def]
+        async with PoliteHttpClient(mailto=mailto) as client:
+            return await run_theme_plan(
+                client,
+                loaded,
+                campaign_root=campaign_root,
+                theme_ids=theme,
+                max_results_per_query=max_results,
+                api_key=os.environ.get("OPENALEX_API_KEY") or None,
+            )
+
+    try:
+        report = run_async(run())
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    table = Table(title=f"Theme plan: {loaded.domain_name}")
+    table.add_column("Theme")
+    table.add_column("Status")
+    table.add_column("New", justify="right")
+    table.add_column("Error")
+    for res in report.results:
+        table.add_row(res.theme_id, res.status, str(res.discovered_new), res.error or "")
+    console.print(table)
+    if report.failed:
+        raise typer.Exit(1)
+
+
+@campaign_app.command("coverage")
+def campaign_coverage(
+    themes_file: Path = typer.Option(
+        Path("domain/themes.yaml"),
+        "--themes-file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Path to the validated themes.yaml configuration.",
+    ),
+    campaign_root: Path = typer.Option(
+        Path("data/campaigns"),
+        "--campaign-root",
+        file_okay=False,
+        help="Parent directory for per-theme campaign state.",
+    ),
+    output: Path = typer.Option(
+        Path("data/campaigns/coverage_report.md"),
+        "--output",
+        help="Where to write the Markdown coverage report.",
+    ),
+) -> None:
+    """Report per-theme and deduplicated global coverage against Phase 1 budgets."""
+    from sci_rag.campaigns.themes import (
+        build_coverage_report,
+        load_themes,
+        write_coverage_report,
+    )
+
+    try:
+        loaded = load_themes(themes_file)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    report = build_coverage_report(loaded, campaign_root=campaign_root)
+    write_coverage_report(report, output)
+
+    table = Table(title=f"Coverage: {loaded.domain_name}")
+    table.add_column("Theme")
+    table.add_column("Disc.", justify="right")
+    table.add_column("Incl.", justify="right")
+    table.add_column("PDFs", justify="right")
+    table.add_column("Pages", justify="right")
+    table.add_column("Phase 1 Target", justify="right")
+    for row in report.rows:
+        table.add_row(
+            row.theme_id,
+            str(row.discovered),
+            str(row.included),
+            str(row.downloaded_pdfs),
+            str(row.measured_pages),
+            f"{row.phase1_docs} / {row.phase1_pages} pp",
+        )
+    console.print(table)
+    console.print(
+        f"Unique: {report.unique_discovered} discovered, {report.unique_included} included, "
+        f"{report.unique_downloaded_pdfs} PDFs, {report.unique_measured_pages} measured pp."
+    )
+    console.print(f"Report written to [bold]{output}[/bold].")
+
+
+@campaign_app.command("needs-access")
+def campaign_needs_access(
+    name: str | None = typer.Option(
+        None,
+        "--name",
+        help="Campaign directory name (required unless --inbox is used with --themes-file).",
+    ),
+    campaign_root: Path = typer.Option(
+        Path("data/campaigns"),
+        "--campaign-root",
+        file_okay=False,
+        help="Parent directory containing campaign state.",
+    ),
+    bib: bool = typer.Option(
+        False,
+        "--bib",
+        help="Also export needs_access.bib alongside needs_access.md.",
+    ),
+    include_unscreened: bool = typer.Option(
+        False,
+        "--include-unscreened",
+        help="Allow exporting discovered works when screening-report.json does not exist.",
+    ),
+    intake: bool = typer.Option(
+        False,
+        "--intake",
+        help="Verify PDFs placed in restricted/ and emit restricted manifest entries.",
+    ),
+    inbox: Path | None = typer.Option(
+        None,
+        "--inbox",
+        exists=True,
+        file_okay=False,
+        readable=True,
+        help=(
+            "Directory of arbitrarily named PDFs to auto-match by DOI or title, rename cleanly, "
+            "and intake into matching campaign restricted/ folders."
+        ),
+    ),
+    move_matched: bool = typer.Option(
+        False,
+        "--move-matched",
+        help="Move matched PDFs from --inbox into inbox/_processed/ after intake.",
+    ),
+    themes_file: Path | None = typer.Option(
+        None,
+        "--themes-file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Optional themes.yaml for cross-theme --inbox intake or exclude_doi_prefixes.",
+    ),
+    exclude_doi_prefix: list[str] | None = typer.Option(
+        None,
+        "--exclude-doi-prefix",
+        help="Exclude works whose DOI starts with this prefix (repeatable).",
+    ),
+) -> None:
+    """Export paywalled works to needs_access.md or intake restricted PDFs."""
+    from sci_rag.campaigns.access_queue import (
+        export_needs_access,
+        intake_inbox_pdfs,
+        intake_restricted_pdfs,
+    )
+
+    if inbox is not None:
+        target_dirs: list[Path] = []
+        if name is not None:
+            target_dirs.append(campaign_root / _campaign_slug(name))
+        if themes_file is not None:
+            from sci_rag.campaigns.themes import load_themes
+
+            try:
+                loaded_themes = load_themes(themes_file)
+            except ValueError as exc:
+                raise typer.BadParameter(str(exc)) from exc
+            target_dirs.extend(campaign_root / theme.id for theme in loaded_themes.themes)
+        if not target_dirs:
+            raise typer.BadParameter("Provide --name or --themes-file with --inbox.")
+
+        try:
+            inbox_report = intake_inbox_pdfs(
+                inbox,
+                target_dirs,
+                move_matched=move_matched,
+            )
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
+        table = Table(title=f"Inbox intake: {inbox}")
+        table.add_column("Source File")
+        table.add_column("Work Key")
+        table.add_column("Renamed File")
+        table.add_column("Campaigns")
+        table.add_column("Match")
+        for match in inbox_report.matched:
+            parts: list[str] = []
+            if match.campaigns:
+                parts.append(", ".join(match.campaigns))
+            if match.already_present_campaigns:
+                parts.append(f"already: {', '.join(match.already_present_campaigns)}")
+            table.add_row(
+                match.source_file,
+                match.work_key,
+                match.target_filename,
+                "; ".join(parts) or "none",
+                match.match_method,
+            )
+        if inbox_report.matched:
+            console.print(table)
+        console.print(
+            f"[green]{len(inbox_report.matched)} matched[/green], "
+            f"[yellow]{len(inbox_report.unmatched_files)} unmatched[/yellow], "
+            f"[red]{len(inbox_report.rejected_invalid_pdf)} rejected[/red], "
+            f"{len(inbox_report.manifests_updated)} manifest(s) updated."
+        )
+        if inbox_report.unmatched_files:
+            console.print(
+                "[yellow]Unmatched PDFs:[/yellow] " + ", ".join(inbox_report.unmatched_files)
+            )
+        if inbox_report.rejected_invalid_pdf:
+            console.print(
+                "[red]Invalid PDFs:[/red] " + ", ".join(inbox_report.rejected_invalid_pdf)
+            )
+            raise typer.Exit(1)
+        return
+
+    if name is None:
+        raise typer.BadParameter("Provide --name unless using --inbox with --themes-file.")
+
+    campaign_dir = campaign_root / _campaign_slug(name)
+    if intake:
+        intake_report = intake_restricted_pdfs(campaign_dir)
+        console.print(
+            f"[green]{len(intake_report.accepted)} accepted[/green], "
+            f"[red]{len(intake_report.rejected_invalid_pdf)} rejected[/red]."
+        )
+        if intake_report.unmatched_files:
+            console.print(
+                "[yellow]Unmatched PDFs in restricted/:[/yellow] "
+                + ", ".join(intake_report.unmatched_files)
+            )
+        if intake_report.manifest_path is not None:
+            console.print(f"Manifest: [bold]{intake_report.manifest_path}[/bold]")
+        if intake_report.rejected_invalid_pdf:
+            raise typer.Exit(1)
+        return
+
+    excluded_prefixes: list[str] = list(exclude_doi_prefix or [])
+    if themes_file is not None:
+        from sci_rag.campaigns.themes import load_themes
+
+        try:
+            excluded_prefixes.extend(load_themes(themes_file).exclude_doi_prefixes)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
+    try:
+        queue_report = export_needs_access(
+            campaign_dir,
+            bib_path=(campaign_dir / "needs_access.bib") if bib else None,
+            require_screened=not include_unscreened,
+            exclude_doi_prefixes=excluded_prefixes,
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    console.print(f"Queued {len(queue_report.items)} works in [bold]{queue_report.md_path}[/bold].")
+    if queue_report.bib_path is not None:
+        console.print(f"BibTeX written to [bold]{queue_report.bib_path}[/bold].")
+
+
+@campaign_app.command("merge")
+def campaign_merge(
+    themes_file: Path | None = typer.Option(
+        None,
+        "--themes-file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Themes YAML listing campaign subdirectories to merge.",
+    ),
+    campaign_dir: list[Path] | None = typer.Option(
+        None,
+        "--campaign-dir",
+        help="Explicit campaign directory to include (repeatable).",
+    ),
+    against: Path | None = typer.Option(
+        Path("data/corpus.jsonl"),
+        "--against",
+        help="Existing corpus manifest to deduplicate against.",
+    ),
+    output: Path = typer.Option(
+        Path("data/campaigns/merged_corpus.jsonl"),
+        "--output",
+        help="Destination deduplicated manifest path.",
+    ),
+    campaign_root: Path = typer.Option(
+        Path("data/campaigns"),
+        "--campaign-root",
+        file_okay=False,
+        help="Parent directory for theme campaigns when --themes-file is used.",
+    ),
+    title_threshold: float = typer.Option(
+        0.92,
+        "--title-threshold",
+        min=0.5,
+        max=1.0,
+        help="Normalized title similarity threshold for fuzzy deduplication.",
+    ),
+) -> None:
+    """Merge and deduplicate campaign manifests across themes and existing corpus."""
+    from sci_rag.campaigns.dedup import merge_campaigns
+    from sci_rag.campaigns.themes import load_themes
+
+    dirs: list[Path] = list(campaign_dir or [])
+    if themes_file is not None:
+        try:
+            loaded = load_themes(themes_file)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        dirs.extend(campaign_root / theme.id for theme in loaded.themes)
+    if not dirs:
+        raise typer.BadParameter("Provide --themes-file or at least one --campaign-dir.")
+
+    try:
+        report = merge_campaigns(
+            dirs,
+            output_manifest=output,
+            against_manifest=against,
+            title_threshold=title_threshold,
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    console.print(
+        f"Merged {len(report.sources_merged)} campaign(s): "
+        f"[green]{report.kept} kept[/green], "
+        f"[cyan]{report.skipped_existing_corpus} in existing corpus[/cyan], "
+        f"[yellow]{report.duplicate_dois} dup DOIs, {report.duplicate_urls} dup URLs, "
+        f"{report.duplicate_titles} dup titles[/yellow]."
+    )
+    console.print(f"Manifest written to [bold]{report.output_manifest}[/bold].")
+    if report.lint_report is not None and not report.lint_report.ok:
+        for finding in report.lint_report.errors:
+            console.print(f"[red]Line {finding.line} ({finding.code}): {finding.message}[/red]")
+        raise typer.Exit(1)
+
+
+@campaign_app.command("grey-lit")
+def campaign_grey_lit(
+    file: Path = typer.Option(
+        ...,
+        "--file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="JSONL file of no-DOI grey-literature entries.",
+    ),
+    name: str = typer.Option(..., "--name", help="Campaign directory name."),
+    campaign_root: Path = typer.Option(
+        Path("data/campaigns"),
+        "--campaign-root",
+        file_okay=False,
+        help="Parent directory for campaign state.",
+    ),
+    fetch: bool = typer.Option(
+        False,
+        "--fetch",
+        help="Download and verify direct PDFs for discovered grey-literature URLs.",
+    ),
+    mailto: str | None = typer.Option(
+        None,
+        "--mailto",
+        envvar="SCI_RAG_CAMPAIGN_MAILTO",
+        help="Contact email used when --fetch downloads PDFs.",
+    ),
+) -> None:
+    """Register no-DOI grey-literature entries and optionally fetch verified PDFs."""
+    from sci_rag.campaigns.grey_lit import discover_grey_lit, fetch_grey_lit_pdfs
+    from sci_rag.campaigns.http import PoliteHttpClient
+    from sci_rag.campaigns.state import CampaignState
+
+    if fetch and not mailto:
+        raise typer.BadParameter("--mailto is required when --fetch is set.")
+
+    campaign_dir = campaign_root / _campaign_slug(name)
+    state = CampaignState(campaign_dir / "state.jsonl")
+    report = discover_grey_lit(file, state=state)
+    console.print(
+        f"[green]{len(report.works)} discovered[/green], "
+        f"[yellow]{report.duplicate_records} duplicate[/yellow], "
+        f"[red]{report.malformed_records} malformed[/red], "
+        f"[cyan]{report.skipped_processed} already processed[/cyan]."
+    )
+    if fetch:
+        assert mailto is not None
+
+        async def run_fetch():  # type: ignore[no-untyped-def]
+            async with PoliteHttpClient(mailto=mailto) as client:
+                return await fetch_grey_lit_pdfs(campaign_dir, client=client)
+
+        outcomes = run_async(run_fetch())
+        downloaded = sum(1 for o in outcomes if o.status in {"downloaded", "resumed"})
+        rejected = sum(1 for o in outcomes if o.status in {"rejected", "failed"})
+        console.print(
+            f"PDFs: [green]{downloaded} verified[/green], [red]{rejected} rejected/failed[/red]."
+        )
+        console.print(f"Manifest: [bold]{campaign_dir / 'corpus.jsonl'}[/bold]")
+        if rejected:
+            raise typer.Exit(1)
+    console.print(f"State: [bold]{state.path}[/bold]")
 
 
 @corpus_app.command("enrich")

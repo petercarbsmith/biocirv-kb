@@ -18,7 +18,7 @@ from typing import Any, Literal
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from sci_rag.campaigns.discovery import CandidateWork, normalize_doi
+from sci_rag.campaigns.discovery import CandidateWork, normalize_work_key
 from sci_rag.campaigns.prisma import PrismaCounts, build_prisma_counts
 from sci_rag.campaigns.state import CampaignRecord, CampaignState
 from sci_rag.domain import DomainProfile
@@ -292,9 +292,9 @@ def apply_human_review(
     reason: str,
 ) -> ScreeningDecision:
     """Append a human disposition for a work currently awaiting review."""
-    normalized_doi = normalize_doi(doi)
+    normalized_doi = normalize_work_key(doi)
     if normalized_doi is None:
-        raise ValueError(f"invalid DOI for screening review: {doi!r}")
+        raise ValueError(f"invalid work key for screening review: {doi!r}")
     if decision not in {"include", "exclude"}:
         raise ValueError("human screening decision must be include or exclude")
     reason = " ".join(reason.split())

@@ -23,6 +23,7 @@ htmlcov/
 data/raw/*
 data/interim/*
 data/processed/*
+data/campaigns/
 !data/raw/.gitkeep
 !data/interim/.gitkeep
 !data/processed/.gitkeep

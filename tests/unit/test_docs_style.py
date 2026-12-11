@@ -231,8 +231,10 @@ def _repository_text_files(root: Path = ROOT) -> list[Path]:
     files = []
     for path in root.rglob("*"):
         relative = path.relative_to(root)
-        if not path.is_file() or any(
-            part in REPOSITORY_SCAN_EXCLUDED_DIRS for part in relative.parts
+        if (
+            not path.is_file()
+            or relative.parts[:2] == ("data", "campaigns")
+            or any(part in REPOSITORY_SCAN_EXCLUDED_DIRS for part in relative.parts)
         ):
             continue
         try:

@@ -7,7 +7,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from sci_rag.campaigns.discovery import CandidateWork
+from sci_rag.campaigns.discovery import CandidateWork, normalize_doi
 from sci_rag.campaigns.resolve import OaResolution
 from sci_rag.licensing import LICENSE_CLASSES
 
@@ -17,6 +17,7 @@ class ManifestItem:
     work: CandidateWork
     resolution: OaResolution
     pdf_path: Path
+    license_source: str | None = None
 
 
 def write_campaign_manifest(
@@ -33,16 +34,21 @@ def write_campaign_manifest(
             if item.resolution.license_class not in LICENSE_CLASSES:
                 raise ValueError(f"invalid license class: {item.resolution.license_class}")
             license_signal = item.resolution.license_string or "unknown"
+            license_source = (
+                item.license_source
+                if item.license_source is not None
+                else f"unpaywall:{license_signal}"
+            )
             row = {
                 "path": os.path.relpath(item.pdf_path, path.parent),
                 "title": item.work.title,
                 "authors": item.work.authors,
                 "year": item.work.year,
-                "doi": item.work.doi,
+                "doi": normalize_doi(item.work.doi),
                 "journal": item.work.journal,
                 "url": item.resolution.landing_page_url or item.resolution.pdf_url,
                 "license_class": item.resolution.license_class,
-                "license_source": f"unpaywall:{license_signal}",
+                "license_source": license_source,
                 "source": source,
             }
             handle.write(json.dumps(row, sort_keys=True) + "\n")

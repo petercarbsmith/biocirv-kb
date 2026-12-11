@@ -53,6 +53,15 @@ class PoliteHttpClient:
     async def get_json(
         self, url: str, *, params: Mapping[str, str | int] | None = None
     ) -> dict[str, Any]:
+        payload = await self.get_json_value(url, params=params)
+        if not isinstance(payload, dict):
+            raise ValueError("JSON response must be an object")
+        return payload
+
+    async def get_json_value(
+        self, url: str, *, params: Mapping[str, str | int] | None = None
+    ) -> Any:
+        """Fetch a JSON object or array with polite identification and bounded retries."""
         query = dict(params or {})
         if "email" not in query:
             query.setdefault("mailto", self.mailto)
@@ -65,10 +74,7 @@ class PoliteHttpClient:
             response = await self._client.get(url, params=query, headers=headers)
             if response.status_code != 429 and response.status_code < 500:
                 response.raise_for_status()
-                payload = response.json()
-                if not isinstance(payload, dict):
-                    raise ValueError("JSON response must be an object")
-                return payload
+                return response.json()
             if attempt == self.max_retries:
                 response.raise_for_status()
             await self._sleep(_retry_delay(response, attempt))

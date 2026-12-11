@@ -1,0 +1,157 @@
+# Drafted thematic taxonomy and campaign budgets.
+# Review queries, geo_scope, and Phase 1/2 budgets before running `campaign plan`.
+
+domain_name: biocirv-kb
+geo_scope: Broader Central Valley with a focus on the San Joaquin Valley (especially
+  North San Joaquin Valley)
+year_min: 2015
+year_max: 2026
+exclude_doi_prefixes:
+- 10.3390/
+themes:
+- id: feedstock_supply
+  name: Feedstock Supply & Availability
+  description: Spatial and temporal availability of almond/walnut/pistachio shells
+    and prunings, tomato/grape pomace, rice straw, and dairy manure in the San Joaquin
+    Valley and broader Central Valley.
+  queries:
+  - San Joaquin Valley agricultural residue biomass availability
+  - California almond walnut residue biomass resource assessment
+  - Central Valley orchard pruning pomace dairy manure biomass supply
+  sources:
+  - openalex
+  - osti
+  - grey_lit
+  geo_scope: null
+  criteria: Include regional biomass resource assessments, GIS supply curves, and
+    county/state agricultural residue inventories. Exclude studies outside California
+    unless they provide directly transferable supply-curve methodology.
+  budget:
+    phase1_docs: 25
+    phase1_pages: 750
+    phase2_docs: 60
+    phase2_pages: 2500
+- id: ag_logistics
+  name: Agricultural Logistics & Primary Handling
+  description: Pre-biorefinery harvesting, collection, hulling/shelling, pomace dewatering,
+    baling, chipping, storage, and hauling economics for California agricultural residues.
+  queries:
+  - '"almond" AND ("hulling" OR "shelling" OR "whole orchard recycling" OR "pruning") AND ("logistics" OR "collection" OR "chipping" OR "transport" OR "handling")'
+  - '"California" AND ("agricultural residue" OR "orchard" OR "biomass") AND ("harvesting" OR "baling" OR "chipping" OR "hauling" OR "supply chain" OR "logistics")'
+  - '"California" AND ("tomato pomace" OR "grape pomace" OR "rice straw") AND ("dewatering" OR "ensiling" OR "baling" OR "storage" OR "collection")'
+  sources:
+  - openalex
+  - grey_lit
+  geo_scope: null
+  criteria: Include studies on harvesting, collection, primary processing (e.g., almond/walnut
+    hulling/shelling, whole-orchard recycling), densification, storage stability, and
+    transport logistics of agricultural residues. Allow general US almond/walnut hulling
+    or orchard recycling studies since production is concentrated in California's Central
+    Valley. Exclude downstream chemical conversion or soil nutrient studies without
+    a logistics/handling focus.
+  budget:
+    phase1_docs: 25
+    phase1_pages: 550
+    phase2_docs: 55
+    phase2_pages: 1800
+- id: biomass_characterization
+  name: Biomass Characterization & Composition
+  description: Proximate/ultimate analysis, ash, alkali/silica, XRF elemental composition,
+    lignin/cellulose/hemicellulose, moisture, and seasonal variability of agricultural
+    residues.
+  queries:
+  - almond shell walnut shell proximate ultimate composition ash
+  - agricultural residue compositional analysis XRF alkali California
+  - tomato pomace grape pomace rice straw lignocellulosic composition
+  sources:
+  - openalex
+  - osti
+  geo_scope: null
+  criteria: Include experimental characterization of relevant orchard, cannery, winery,
+    rice, and manure feedstocks, as well as standard analytical protocols. Exclude
+    unrelated municipal solid waste studies.
+  budget:
+    phase1_docs: 30
+    phase1_pages: 550
+    phase2_docs: 75
+    phase2_pages: 2200
+- id: conversion_bioprocessing
+  name: Conversion & Bioprocessing
+  description: Pretreatment, enzymatic hydrolysis, fermentation, anaerobic digestion,
+    and thermochemical conversion (pyrolysis/gasification) of California agricultural
+    residues.
+  queries:
+  - almond shell walnut pruning pretreatment enzymatic hydrolysis fermentation
+  - California agricultural residue anaerobic digestion biogas valorization
+  - orchard biomass pyrolysis gasification biochar syngas
+  sources:
+  - openalex
+  - osti
+  geo_scope: null
+  criteria: Include experimental and pilot-scale biochemical or thermochemical conversion
+    of relevant agricultural residues with measured yields or process parameters.
+    Exclude purely theoretical catalyst studies with no biomass feedstock.
+  budget:
+    phase1_docs: 40
+    phase1_pages: 750
+    phase2_docs: 100
+    phase2_pages: 3500
+- id: tea_lca_systems
+  name: TEA, LCA & Systems Modeling
+  description: Techno-economic analysis, life-cycle assessment, carbon intensity (CI),
+    GREET modeling, and biorefinery siting/scale in California.
+  queries:
+  - techno-economic analysis agricultural residue biorefinery California
+  - life cycle assessment almond biomass valorization GREET carbon intensity
+  - biorefinery siting optimization San Joaquin Valley Central Valley
+  sources:
+  - openalex
+  - osti
+  geo_scope: null
+  criteria: Include TEA, LCA, carbon intensity, and systems-level biorefinery siting
+    studies relevant to California feedstocks and fuel/chemical pathways. Exclude
+    generic global LCA reviews lacking pathway parameters.
+  budget:
+    phase1_docs: 30
+    phase1_pages: 700
+    phase2_docs: 70
+    phase2_pages: 2500
+- id: policy_markets_infra
+  name: Policy, Markets & Regional Infrastructure
+  description: CARB LCFS, SB 1383, SJVAPCD agricultural burning phase-out and air
+    rules, SGMA water constraints, and regional byproduct/co-product markets.
+  queries:
+  - San Joaquin Valley agricultural burning phase-out biomass policy
+  - California LCFS SB 1383 agricultural biomass feedstock market
+  - San Joaquin Valley SGMA land fallowing bioeconomy
+  sources:
+  - openalex
+  - grey_lit
+  geo_scope: null
+  criteria: Include California and San Joaquin Valley regulatory, air-quality, water/SGMA,
+    and co-product market assessments affecting biomass supply or biorefinery siting.
+    Exclude non-US policy analyses.
+  budget:
+    phase1_docs: 35
+    phase1_pages: 1000
+    phase2_docs: 80
+    phase2_pages: 3500
+- id: methods_reference
+  name: Foundational Methods & Reference Manuals
+  description: Foundational analytical laboratory procedures, GREET/LCFS user manuals,
+    and biorefinery engineering reference guides.
+  queries:
+  - NREL laboratory analytical procedure biomass compositional analysis
+  - GREET life cycle model biomass fuel pathway manual
+  sources:
+  - osti
+  - grey_lit
+  geo_scope: null
+  allow_unbounded_years: true
+  criteria: Include authoritative government/national-lab analytical manuals, LCA
+    model documentation, and foundational engineering guides (allow pre-2015 if foundational).
+  budget:
+    phase1_docs: 15
+    phase1_pages: 450
+    phase2_docs: 25
+    phase2_pages: 1000

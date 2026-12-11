@@ -746,3 +746,119 @@ def draft_prompts_command(
     console.print(f"Written to [bold]{target}[/bold].")
     if not apply:
         console.print(f"  diff {target_prompt} {target}")
+
+
+@draft_app.command("themes")
+def draft_themes_command(
+    folder: Path | None = typer.Option(
+        None,
+        "--folder",
+        help="Folder of seed documents to sample instead of the ingested corpus.",
+    ),
+    guidance: str | None = typer.Option(
+        None,
+        "--guidance",
+        help="Optional domain scope, geography, or budget guidance.",
+    ),
+    print_prompt: bool = typer.Option(
+        False,
+        "--print-prompt",
+        help="Print the rendered prompt and exit without calling a model.",
+    ),
+    from_file: Path | None = typer.Option(
+        None,
+        "--from-file",
+        help="Read the model's JSON/YAML reply from this file, with no model call.",
+    ),
+    output: Path | None = typer.Option(
+        None,
+        "--output",
+        help="Where to write the proposal. Defaults to domain/themes.yaml.proposed.",
+    ),
+    apply: bool = typer.Option(
+        False,
+        "--apply",
+        help="Write domain/themes.yaml directly, with no .proposed file to review.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Validate and summarize the drafted themes without writing a file.",
+    ),
+) -> None:
+    """Draft thematic search queries, screening criteria, and page budgets."""
+    from sci_rag.campaigns.themes import (
+        draft_themes,
+        render_themes_prompt,
+        save_themes,
+    )
+    from sci_rag.cli.main import run_async
+    from sci_rag.config import get_settings
+    from sci_rag.domain import load_domain
+    from sci_rag.draft import DraftError, proposed_path, read_reply
+
+    if apply and dry_run:
+        raise typer.BadParameter("--apply and --dry-run ask for opposite things")
+    if folder is not None and not folder.exists():
+        _fail(f"Folder not found: {folder}")
+        return
+
+    settings = get_settings()
+    try:
+        domain = load_domain(settings.domain_dir)
+    except (FileNotFoundError, ValueError) as exc:
+        _fail(str(exc))
+        return
+
+    passages = _gather_passages(folder, count=12) if (from_file is None or print_prompt) else []
+
+    if print_prompt:
+        print(
+            render_themes_prompt(
+                domain.name,
+                passages=passages,
+                extra_guidance=guidance,
+            )
+        )
+        return
+
+    client = None
+    if from_file is None:
+        from sci_rag.llm import get_llm
+
+        client = get_llm(settings)
+
+    try:
+        raw_reply = read_reply(from_file) if from_file is not None else None
+        themes_file = run_async(
+            draft_themes(
+                client,
+                domain.name,
+                passages=passages,
+                raw_reply=raw_reply,
+                extra_guidance=guidance,
+            )
+        )
+    except (DraftError, ValueError) as exc:
+        _fail(str(exc))
+        return
+
+    console.print(
+        f"Drafted {len(themes_file.themes)} themes for [bold]{themes_file.domain_name}[/bold] "
+        f"({themes_file.year_min}-{themes_file.year_max})."
+    )
+    if dry_run:
+        console.print("[yellow]Dry run. Nothing was written.[/yellow]")
+        return
+
+    canonical = settings.domain_dir / "themes.yaml"
+    target = output or (canonical if apply else proposed_path(canonical))
+    save_themes(
+        themes_file,
+        target,
+        header=(
+            "# Drafted thematic taxonomy and campaign budgets.\n"
+            "# Review queries, geo_scope, and Phase 1/2 budgets before running `campaign plan`."
+        ),
+    )
+    console.print(f"Written to [bold]{target}[/bold].")
