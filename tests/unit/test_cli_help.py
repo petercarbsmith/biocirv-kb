@@ -36,7 +36,7 @@ def test_root_help_lists_all_commands() -> None:
     output = _plain(result.output)
     for command in ("ingest", "retrieve", "answer", "stats", "serve", "mcp", "doctor"):
         assert command in output
-    for group in ("db", "graph", "eval", "campaign", "draft"):
+    for group in ("db", "graph", "eval", "campaign", "draft", "queue"):
         assert group in output
 
 
@@ -59,6 +59,11 @@ def test_subcommand_help_screens() -> None:
         ["draft", "manifest", "--help"],
         ["draft", "ontology", "--help"],
         ["draft", "prompts", "--help"],
+        ["queue", "--help"],
+        ["queue", "add", "--help"],
+        ["queue", "list", "--help"],
+        ["queue", "approve", "--help"],
+        ["queue", "flush", "--help"],
         ["eval", "--help"],
         ["eval", "retrieval", "--help"],
         ["eval", "answers", "--help"],

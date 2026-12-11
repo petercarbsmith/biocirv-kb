@@ -8,6 +8,15 @@ from sci_rag.ingest.parsers import (
     parse_file,
     parse_markdown,
 )
+from sci_rag.ingest.queue import (
+    QueueAddOutcome,
+    QueueAddReport,
+    QueueFlushReport,
+    queue_add,
+    queue_approve,
+    queue_flush,
+    queue_list,
+)
 
 __all__ = [
     "Block",
@@ -16,6 +25,9 @@ __all__ = [
     "IngestOutcome",
     "IngestReport",
     "ParsedDocument",
+    "QueueAddOutcome",
+    "QueueAddReport",
+    "QueueFlushReport",
     "chunk_document",
     "discover_folder",
     "docling_available",
@@ -23,4 +35,8 @@ __all__ = [
     "load_manifest",
     "parse_file",
     "parse_markdown",
+    "queue_add",
+    "queue_approve",
+    "queue_flush",
+    "queue_list",
 ]

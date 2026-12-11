@@ -30,6 +30,9 @@ data/processed/*
 # Downloaded demo documents (fetched by scripts/fetch_demo_corpus.py)
 data/demo/downloads/
 
+# Ad-hoc paper intake queue (sci-rag queue add/approve/flush).
+data/queue/
+
 # Evaluation outputs
 eval_results/
 

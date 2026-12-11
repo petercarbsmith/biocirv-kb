@@ -46,6 +46,11 @@ migrations, `domain/`, and data paths resolve predictably.
 | `sci-rag draft manifest` | Read title, authors, year, and source off your documents. |
 | `sci-rag draft ontology` | Redraft or refine the ontology against what your documents actually say. |
 | `sci-rag draft prompts` | Reword a prompt for your field. |
+| `sci-rag queue` | Stage ad-hoc papers and supplemental files, review rights, and flush them in batches. |
+| `sci-rag queue add` | Stage one or more papers into the pending queue. |
+| `sci-rag queue list` | Show papers waiting in the pending queue. |
+| `sci-rag queue approve` | Review and update rights, visibility, theme, or metadata on queued papers. |
+| `sci-rag queue flush` | Promote reviewed queued papers into data/corpus.jsonl and optionally ingest. |
 | `sci-rag eval` | Measure quality against your seed questions: retrieval scores, what each retrieval layer contributes, and graded answers. |
 | `sci-rag eval retrieval` | Score retrieval against your seed questions: did the right documents come back? |
 | `sci-rag eval answers` | Answer every seed question and grade each answer for grounding, citations, and correctness. |
@@ -595,6 +600,109 @@ $ sci-rag draft prompts [OPTIONS] NAME
 | `--output` | path | unset | Where to write the proposal. Defaults to <prompt>.md.proposed. |
 | `--apply` | boolean | false | Write the prompt file directly, with no .proposed file to review. |
 | `--dry-run` | boolean | false | Show the rewrite without writing anything. |
+
+## `sci-rag queue`
+
+Stage ad-hoc papers and supplemental files, review rights, and flush them in batches.
+
+```console
+$ sci-rag queue [OPTIONS] COMMAND [ARGS]...
+```
+
+## `sci-rag queue add`
+
+Stage one or more papers into the pending queue.
+
+```console
+$ sci-rag queue add [OPTIONS] PATHS...
+```
+
+### Arguments
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `PATHS` | path, repeatable | required | PDF, Markdown, HTML, or text files (or folders) to stage. |
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--queue-dir` | path | data/queue | Queue directory (holds pdfs/ and pending.jsonl). |
+| `--manifest, -m` | path | data/corpus.jsonl | Corpus manifest to check for existing DOIs and file hashes. |
+| `--check-manifest` | path | unset | Additional JSONL manifests to check for duplicates (repeatable). |
+| `--theme` | text | unset | Optional domain theme tag. |
+| `--source` | text | queued | Source label recorded on queued rows. |
+| `--visibility` | external \| internal | external | Visibility tier: external or internal. |
+| `--license-class` | text | unknown | Redistribution class (defaults to 'unknown' until reviewed). |
+| `--doi` | text | unset | Override or supply the paper DOI (single file only). |
+| `--si, --no-si` | boolean | unset | Mark explicitly as Supporting Information (auto-detected if omitted). |
+| `--move` | boolean | false | Move files into the queue instead of copying. |
+| `--offline` | boolean | false | Skip Crossref and OpenAlex metadata lookups. |
+| `--mailto` | text | unset | Contact email for Crossref and OpenAlex metadata enrichment (offline if omitted). |
+
+## `sci-rag queue list`
+
+Show papers waiting in the pending queue.
+
+```console
+$ sci-rag queue list [OPTIONS]
+```
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--queue-dir` | path | data/queue | Queue directory to inspect. |
+
+## `sci-rag queue approve`
+
+Review and update rights, visibility, theme, or metadata on queued papers.
+
+```console
+$ sci-rag queue approve [OPTIONS] [TARGETS]...
+```
+
+### Arguments
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `TARGETS` | text, repeatable | unset | 1-based queue indices or filename substrings to update. |
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--all` | boolean | false | Apply updates to every queued item. |
+| `--license-class` | text | unset | Declare redistribution rights class. |
+| `--visibility` | external \| internal | unset | Set visibility tier (external or internal). |
+| `--theme` | text | unset | Assign a domain theme. |
+| `--source` | text | unset | Set source bucket label. |
+| `--doi` | text | unset | Set or correct the DOI. |
+| `--title` | text | unset | Set or correct the title. |
+| `--year` | integer | unset | Set or correct the publication year. |
+| `--queue-dir` | path | data/queue | Queue directory to update. |
+
+## `sci-rag queue flush`
+
+Promote reviewed queued papers into data/corpus.jsonl and optionally ingest.
+
+```console
+$ sci-rag queue flush [OPTIONS]
+```
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--queue-dir` | path | data/queue | Queue directory to promote from. |
+| `--manifest, -m` | path | data/corpus.jsonl | Target corpus manifest to append promoted entries to. |
+| `--dest-dir` | path | data/raw/queued | Destination folder for promoted PDFs. |
+| `--include-unknown` | boolean | false | Promote entries still marked 'unknown' (excluded from external retrieval). |
+| `--ingest` | boolean | false | Run incremental ingestion on newly promoted entries after flush. |
+| `--graph` | boolean | false | Also run incremental graph extraction after ingestion (requires --ingest). |
+| `--no-docling` | boolean | false | Skip Docling during ingestion (use pypdf fallback). |
+| `--chunk-tokens` | integer | 800 | Target tokens per chunk during ingestion. |
+| `--overlap-tokens` | integer | 150 | Overlap tokens between chunks during ingestion. |
 
 ## `sci-rag eval`
 
