@@ -187,3 +187,50 @@ def test_a_google_embedder_without_credentials_still_fails() -> None:
 def test_configured_credentials_report_their_mode() -> None:
     assert _google_credential_check(_offline(google_api_key="k")).status == "ok"
     assert _google_credential_check(_offline(gcp_project="p")).detail == "mode=vertex"
+
+
+def test_vertex_google_embedder_surfaces_embedding_location_and_fallback() -> None:
+    fallback = _google_credential_check(
+        _offline(embedding_provider="google", gcp_project="p", gcp_location="global")
+    )
+    assert fallback.status == "ok"
+    assert "embeddings=us-central1 via fallback from global" in fallback.detail
+    assert "SCI_RAG_GCP_EMBEDDING_LOCATION" in fallback.fix
+
+    explicit = _google_credential_check(
+        _offline(
+            embedding_provider="google",
+            gcp_project="p",
+            gcp_location="global",
+            gcp_embedding_location="europe-west1",
+        )
+    )
+    assert explicit.status == "ok"
+    assert "embeddings=europe-west1" in explicit.detail
+    assert "fallback" not in explicit.detail
+    assert explicit.fix == ""
+
+
+async def test_live_probe_vertex_embedding_failure_names_embedding_location(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from types import SimpleNamespace
+
+    import sci_rag.cli.doctor as doctor_mod
+    import sci_rag.embed as embed_mod
+    import sci_rag.scaffold.preflight as preflight_mod
+
+    class _FailingEmbedder:
+        async def embed(self, texts, *, task):  # type: ignore[no-untyped-def]
+            raise RuntimeError("404 NOT_FOUND")
+
+    async def _ok_generation(_settings):  # type: ignore[no-untyped-def]
+        return SimpleNamespace(ok=True, detail="ok", fix="")
+
+    monkeypatch.setattr(embed_mod, "get_embedder", lambda _s: _FailingEmbedder())
+    monkeypatch.setattr(preflight_mod, "probe_model_credentials", _ok_generation)
+
+    checks = await doctor_mod._live_probe(
+        _offline(embedding_provider="google", gcp_project="p", gcp_location="global")
+    )
+    embed_check = next(c for c in checks if c.name == "embedding probe")
+    assert embed_check.status == "fail"
+    assert "SCI_RAG_GCP_EMBEDDING_LOCATION" in embed_check.fix

@@ -189,6 +189,20 @@ A switched-off stage reports `disabled`. The `interactive` profile disables grap
 
 The profiler measures speed. Use [Benchmarks](benchmarks.md) to judge whether a layer improves retrieval or answer quality.
 
+## Staging ad-hoc additions in batches
+
+When papers or Supporting Information files arrive one at a time outside a discovery campaign, stage them in the local queue (`data/queue/`) and flush them into `data/corpus.jsonl` in batches:
+
+```bash
+sci-rag queue add ~/Downloads/paper.pdf ~/Downloads/paper_si.pdf --mailto you@example.org
+sci-rag queue list
+sci-rag queue approve 1 --license-class open_commercial
+sci-rag queue approve 2 --license-class restricted --visibility internal
+sci-rag queue flush --ingest --graph
+```
+
+Every staged row defaults to `license_class: "unknown"`, even when license text is found in the PDF or Crossref metadata (stored in `license_source` as evidence only). `sci-rag queue flush` holds back `unknown` rows by default, appends promoted rows to `data/corpus.jsonl` without rewriting existing comments, and passes only the newly promoted batch to ingestion so existing documents are not re-parsed.
+
 ## The habits that matter
 
 1. Snapshot before and after every bulk change (ingest campaign, delete, reindex). The digest diff is your receipt.

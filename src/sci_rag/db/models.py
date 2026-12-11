@@ -67,12 +67,18 @@ class Document(Base):
     # A first-class column rather than a key in ``extra``: journal is a
     # retrieval filter, and filters belong in indexed columns, not JSONB.
     journal: Mapped[str | None] = mapped_column(Text)
+    # First-class corpus theme (e.g. "feedstock_supply", "policy_markets_infra").
+    theme: Mapped[str | None] = mapped_column(Text)
     formatted_citation: Mapped[str | None] = mapped_column(Text)
 
     # Redistribution rights, fail-closed: anything we cannot show is "unknown"
     # and gets excluded whenever a caller restricts the license scope.
     license_class: Mapped[str] = mapped_column(Text, default="unknown")
     license_source: Mapped[str | None] = mapped_column(Text)
+    # Confidentiality tier, orthogonal to copyright license_class:
+    # "external" (default for published literature) vs. "internal" (existence-hidden
+    # from external callers across catalog, stats, citations, graph, and retrieval).
+    visibility: Mapped[str] = mapped_column(Text, default="external", server_default="external")
 
     # SHA-256 of the normalized text; ingesting the same content twice is a no-op.
     content_hash: Mapped[str] = mapped_column(String(64))
@@ -87,18 +93,23 @@ class Document(Base):
     chunks: Mapped[list[Chunk]] = relationship(
         back_populates="document", cascade="all, delete-orphan", passive_deletes=True
     )
+    figures: Mapped[list[DocumentFigure]] = relationship(
+        back_populates="document", cascade="all, delete-orphan", passive_deletes=True
+    )
 
     __table_args__ = (
         UniqueConstraint("content_hash", name="uq_documents_content_hash"),
         Index("ix_documents_source", "source"),
         Index("ix_documents_license_class", "license_class"),
+        Index("ix_documents_visibility", "visibility"),
         Index("ix_documents_journal", "journal"),
+        Index("ix_documents_theme", "theme"),
         Index("ix_documents_publication_year", "publication_year"),
     )
 
 
 class Chunk(Base):
-    """A retrieval unit: a few paragraphs, or one intact table."""
+    """A retrieval unit: a few paragraphs, one intact table, or one figure."""
 
     __tablename__ = "chunks"
 
@@ -111,6 +122,8 @@ class Chunk(Base):
     section_path: Mapped[str | None] = mapped_column(Text)
     # Tables are chunked whole so rows never straddle two chunks.
     is_table: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Figures pair a caption and prose callout snippets with a DocumentFigure record.
+    is_figure: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
     # Which model produced the vector, so a model upgrade can find stale rows.
@@ -144,6 +157,38 @@ class Chunk(Base):
         ),
         # Full-text index for the keyword retrieval layer.
         Index("ix_chunks_search_tsv", "search_tsv", postgresql_using="gin"),
+    )
+
+
+class DocumentFigure(Base):
+    """One extracted figure from a document, linked to its caption chunk and image URI."""
+
+    __tablename__ = "document_figures"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    document_id: Mapped[str] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
+    )
+    chunk_id: Mapped[str | None] = mapped_column(
+        ForeignKey("chunks.id", ondelete="SET NULL"), nullable=True, unique=True
+    )
+    figure_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    figure_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    caption: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    bbox: Mapped[dict[str, float] | None] = mapped_column(JSONB, nullable=True)
+    image_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
+    image_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    document: Mapped[Document] = relationship(back_populates="figures")
+
+    __table_args__ = (
+        UniqueConstraint("document_id", "figure_index", name="ux_document_figures_doc_idx"),
+        Index("ix_document_figures_document_id", "document_id"),
+        Index("ix_document_figures_chunk_id", "chunk_id"),
     )
 
 
@@ -280,3 +325,82 @@ class KgCommunity(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (Index("ix_kg_communities_level", "level"),)
+
+
+class OAuthClient(Base):
+    """Dynamically registered OAuth 2.1 client (MCP DCR)."""
+
+    __tablename__ = "oauth_clients"
+
+    client_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    client_metadata: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (Index("ix_oauth_clients_expires", "expires_at"),)
+
+
+class OAuthAuthState(Base):
+    """In-flight OIDC authorization state linking the MCP client flow to the upstream IdP."""
+
+    __tablename__ = "oauth_auth_states"
+
+    state: Mapped[str] = mapped_column(Text, primary_key=True)
+    client_id: Mapped[str] = mapped_column(Text)
+    redirect_uri: Mapped[str] = mapped_column(Text)
+    redirect_uri_provided_explicitly: Mapped[bool] = mapped_column(Boolean, default=True)
+    code_challenge: Mapped[str] = mapped_column(Text)
+    scopes: Mapped[list[str]] = mapped_column(JSONB)
+    client_state: Mapped[str | None] = mapped_column(Text)
+    resource: Mapped[str | None] = mapped_column(Text)
+    nonce: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (Index("ix_oauth_auth_states_expires", "expires_at"),)
+
+
+class OAuthAuthCode(Base):
+    """Single-use MCP authorization code bound to a PKCE code_challenge."""
+
+    __tablename__ = "oauth_auth_codes"
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(Text)
+    redirect_uri: Mapped[str] = mapped_column(Text)
+    redirect_uri_provided_explicitly: Mapped[bool] = mapped_column(Boolean, default=True)
+    code_challenge: Mapped[str] = mapped_column(Text)
+    scopes: Mapped[list[str]] = mapped_column(JSONB)
+    resource: Mapped[str | None] = mapped_column(Text)
+    user_email: Mapped[str] = mapped_column(Text)
+    user_hd: Mapped[str | None] = mapped_column(Text)
+    grant_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (Index("ix_oauth_auth_codes_expires", "expires_at"),)
+
+
+class OAuthRefreshToken(Base):
+    """Hashed OAuth 2.1 refresh token with family-based reuse detection."""
+
+    __tablename__ = "oauth_refresh_tokens"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    family_id: Mapped[str] = mapped_column(String(64))
+    client_id: Mapped[str] = mapped_column(Text)
+    scopes: Mapped[list[str]] = mapped_column(JSONB)
+    resource: Mapped[str | None] = mapped_column(Text)
+    user_email: Mapped[str] = mapped_column(Text)
+    user_hd: Mapped[str | None] = mapped_column(Text)
+    grant_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    replaced_by_hash: Mapped[str | None] = mapped_column(String(64))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        Index("ix_oauth_refresh_tokens_family", "family_id"),
+        Index("ix_oauth_refresh_tokens_expires", "expires_at"),
+    )

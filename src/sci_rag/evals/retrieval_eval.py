@@ -210,6 +210,7 @@ async def run_retrieval_eval(
     *,
     configs: list[AblationConfig] | None = None,
     limit: int = 10,
+    max_per_document: int | None = None,
     scope: RetrievalScope | None = None,
 ) -> list[RetrievalEvalResult]:
     configs = configs or [DEFAULT_ABLATIONS[0]]
@@ -219,8 +220,11 @@ async def run_retrieval_eval(
         records: list[QuestionRetrievalRecord] = []
         for question in answerable:
             effective_scope = config.scope if config.scope is not None else scope
+            call_kwargs = dict(config.kwargs)
+            if max_per_document is not None and "max_per_document" not in call_kwargs:
+                call_kwargs["max_per_document"] = max_per_document
             result = await retriever.retrieve(
-                question.question, limit=limit, scope=effective_scope, **config.kwargs
+                question.question, limit=limit, scope=effective_scope, **call_kwargs
             )
             relevant_ranks = [
                 rank

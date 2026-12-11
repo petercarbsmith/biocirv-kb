@@ -34,7 +34,8 @@ dependencies = [
   "fastapi>=0.115",
   "uvicorn[standard]>=0.30",
   "sse-starlette>=2.1",
-  "mcp>=2.1",
+  "mcp>=2.3,<2.4",
+  "pyjwt>=2.9",
 ]
 
 [project.optional-dependencies]
@@ -74,7 +75,7 @@ dev = [
 ]
 docs = [
   "mkdocs==1.6.*",
-  "mkdocs-material==9.7.*",
+  "mkdocs-material>=9.7,<9.9",
   "pymdown-extensions>=10.16,<14",
 ]
 # Kept out of `docs` so building the site stays a light install. Only the

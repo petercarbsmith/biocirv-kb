@@ -1,4 +1,4 @@
-from sci_rag.retrieve.fusion import rrf_fuse
+from sci_rag.retrieve.fusion import diversify_items, rrf_fuse
 from sci_rag.retrieve.retriever import Retriever
 from sci_rag.retrieve.types import (
     STAGES,
@@ -15,5 +15,6 @@ __all__ = [
     "RetrievedItem",
     "Retriever",
     "StageTrace",
+    "diversify_items",
     "rrf_fuse",
 ]

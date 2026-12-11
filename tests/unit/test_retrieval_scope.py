@@ -26,6 +26,7 @@ from sci_rag.retrieve.types import RetrievalScope, scope_conditions
 # One kwargs dict per restriction dimension.
 RESTRICTIONS: list[dict[str, object]] = [
     {"license_classes": ("public",)},
+    {"visibilities": ("external",)},
     {"sources": ("tests",)},
     {"exclude_document_ids": ("abc",)},
     {"year_min": 2020},
@@ -60,9 +61,11 @@ def test_year_range_emits_two_conditions() -> None:
 
 def test_denies_all_only_for_empty_license_tuple() -> None:
     assert RetrievalScope(license_classes=()).denies_all()
+    assert RetrievalScope(visibilities=()).denies_all()
     assert not RetrievalScope(license_classes=("public",)).denies_all()
+    assert not RetrievalScope(visibilities=("external",)).denies_all()
     # An empty tuple on a different dimension is "no restriction stated",
-    # not "deny everything"; only the license allowlist fails closed.
+    # not "deny everything"; only the rights allowlists fail closed.
     assert not RetrievalScope(authors=()).denies_all()
     assert not RetrievalScope(exclude_dois=()).denies_all()
 

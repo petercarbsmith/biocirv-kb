@@ -53,6 +53,11 @@ migrations, `domain/`, and data paths resolve predictably.
 | `sci-rag draft ontology` | Redraft or refine the ontology against what your documents actually say. |
 | `sci-rag draft prompts` | Reword a prompt for your field. |
 | `sci-rag draft themes` | Draft thematic search queries, screening criteria, and page budgets. |
+| `sci-rag queue` | Stage ad-hoc papers and supplemental files, review rights, and flush them in batches. |
+| `sci-rag queue add` | Stage one or more papers into the pending queue. |
+| `sci-rag queue list` | Show papers waiting in the pending queue. |
+| `sci-rag queue approve` | Review and update rights, visibility, theme, or metadata on queued papers. |
+| `sci-rag queue flush` | Promote reviewed queued papers into data/corpus.jsonl and optionally ingest. |
 | `sci-rag eval` | Measure quality against your seed questions: retrieval scores, what each retrieval layer contributes, and graded answers. |
 | `sci-rag eval retrieval` | Score retrieval against your seed questions: did the right documents come back? |
 | `sci-rag eval answers` | Answer every seed question and grade each answer for grounding, citations, and correctness. |
@@ -143,6 +148,7 @@ $ sci-rag ingest [OPTIONS] [PATH]
 | `--manifest, -m` | path | unset | A JSONL corpus manifest: one line per document with title, authors, and rights. |
 | `--source` | text | local | Source label recorded on documents ingested from a folder. |
 | `--no-docling` | boolean | false | Skip Docling even if installed (use the pypdf fallback). |
+| `--extract-figures, --no-extract-figures` | boolean | unset | Extract embedded PDF figures and captions into dedicated chunks (unless overridden per document in the manifest). |
 | `--chunk-tokens` | integer | 800 | Target tokens per chunk. |
 | `--overlap-tokens` | integer | 150 | Overlap tokens between chunks. |
 
@@ -167,6 +173,7 @@ $ sci-rag build [OPTIONS] [PATH]
 | `--manifest, -m` | path | unset | A JSONL corpus manifest: one line per document with title, authors, and rights. |
 | `--source` | text | local | Source label recorded on documents ingested from a folder. |
 | `--no-docling` | boolean | false | Skip Docling even if installed (use the pypdf fallback). |
+| `--extract-figures, --no-extract-figures` | boolean | unset | Extract embedded PDF figures and captions into dedicated chunks (unless overridden per document in the manifest). |
 | `--no-graph` | boolean | false | Stop after ingestion; skip the knowledge graph. |
 | `--batch-size` | integer | 10 | Chunks per graph-extraction model call. |
 
@@ -218,7 +225,10 @@ $ sci-rag answer [OPTIONS] QUERY
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `--profile` | text | deep | Which retrieval layers run: interactive (vector and keyword, fast), deep (all five), or auto (a router picks per question). |
-| `--limit` | integer | 8 | How many sources to give the model. |
+| `--limit` | integer range | unset | How many sources to give the model. Omit to use the domain profile's setting. |
+| `--mode` | strict \| synthesis | unset | Answer contract: strict (concise and extractive) or synthesis (cross-source comparison and unit math anchored to citations). Omit for the domain setting. |
+| `--audience` | plain \| practitioner \| technical | unset | Reader technical level: plain (general reader), practitioner (applied/policy/industry), or technical (domain scientist). Omit for the domain setting. |
+| `--max-per-document` | integer range | unset | Maximum chunks taken from a single document (0 disables any domain cap). |
 | `--license` | text | unset | Comma-separated license allowlist (e.g. public,open_commercial). |
 | `--source` | text | unset | Comma-separated source allowlist. |
 | `--year-min` | integer | unset | Earliest publication year to include. |
@@ -735,6 +745,109 @@ $ sci-rag draft themes [OPTIONS]
 | `--apply` | boolean | false | Write domain/themes.yaml directly, with no .proposed file to review. |
 | `--dry-run` | boolean | false | Validate and summarize the drafted themes without writing a file. |
 
+## `sci-rag queue`
+
+Stage ad-hoc papers and supplemental files, review rights, and flush them in batches.
+
+```console
+$ sci-rag queue [OPTIONS] COMMAND [ARGS]...
+```
+
+## `sci-rag queue add`
+
+Stage one or more papers into the pending queue.
+
+```console
+$ sci-rag queue add [OPTIONS] PATHS...
+```
+
+### Arguments
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `PATHS` | path, repeatable | required | PDF, Markdown, HTML, or text files (or folders) to stage. |
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--queue-dir` | path | data/queue | Queue directory (holds pdfs/ and pending.jsonl). |
+| `--manifest, -m` | path | data/corpus.jsonl | Corpus manifest to check for existing DOIs and file hashes. |
+| `--check-manifest` | path | unset | Additional JSONL manifests to check for duplicates (repeatable). |
+| `--theme` | text | unset | Optional domain theme tag. |
+| `--source` | text | queued | Source label recorded on queued rows. |
+| `--visibility` | external \| internal | external | Visibility tier: external or internal. |
+| `--license-class` | text | unknown | Redistribution class (defaults to 'unknown' until reviewed). |
+| `--doi` | text | unset | Override or supply the paper DOI (single file only). |
+| `--si, --no-si` | boolean | unset | Mark explicitly as Supporting Information (auto-detected if omitted). |
+| `--move` | boolean | false | Move files into the queue instead of copying. |
+| `--offline` | boolean | false | Skip Crossref and OpenAlex metadata lookups. |
+| `--mailto` | text | unset | Contact email for Crossref and OpenAlex metadata enrichment (offline if omitted). |
+
+## `sci-rag queue list`
+
+Show papers waiting in the pending queue.
+
+```console
+$ sci-rag queue list [OPTIONS]
+```
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--queue-dir` | path | data/queue | Queue directory to inspect. |
+
+## `sci-rag queue approve`
+
+Review and update rights, visibility, theme, or metadata on queued papers.
+
+```console
+$ sci-rag queue approve [OPTIONS] [TARGETS]...
+```
+
+### Arguments
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `TARGETS` | text, repeatable | unset | 1-based queue indices or filename substrings to update. |
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--all` | boolean | false | Apply updates to every queued item. |
+| `--license-class` | text | unset | Declare redistribution rights class. |
+| `--visibility` | external \| internal | unset | Set visibility tier (external or internal). |
+| `--theme` | text | unset | Assign a domain theme. |
+| `--source` | text | unset | Set source bucket label. |
+| `--doi` | text | unset | Set or correct the DOI. |
+| `--title` | text | unset | Set or correct the title. |
+| `--year` | integer | unset | Set or correct the publication year. |
+| `--queue-dir` | path | data/queue | Queue directory to update. |
+
+## `sci-rag queue flush`
+
+Promote reviewed queued papers into data/corpus.jsonl and optionally ingest.
+
+```console
+$ sci-rag queue flush [OPTIONS]
+```
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--queue-dir` | path | data/queue | Queue directory to promote from. |
+| `--manifest, -m` | path | data/corpus.jsonl | Target corpus manifest to append promoted entries to. |
+| `--dest-dir` | path | data/raw/queued | Destination folder for promoted PDFs. |
+| `--include-unknown` | boolean | false | Promote entries still marked 'unknown' (excluded from external retrieval). |
+| `--ingest` | boolean | false | Run incremental ingestion on newly promoted entries after flush. |
+| `--graph` | boolean | false | Also run incremental graph extraction after ingestion (requires --ingest). |
+| `--no-docling` | boolean | false | Skip Docling during ingestion (use pypdf fallback). |
+| `--chunk-tokens` | integer | 800 | Target tokens per chunk during ingestion. |
+| `--overlap-tokens` | integer | 150 | Overlap tokens between chunks during ingestion. |
+
 ## `sci-rag eval`
 
 Measure quality against your seed questions: retrieval scores, what each retrieval layer contributes, and graded answers.
@@ -756,7 +869,8 @@ $ sci-rag eval retrieval [OPTIONS]
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `--questions` | path | unset | Seed questions JSONL. |
-| `--limit` | integer | 10 | Results retrieved per question. |
+| `--limit` | integer range | 10 | Results retrieved per question. |
+| `--max-per-document` | integer range | unset | Cap chunks per document before overflow backfill (0 disables the cap). |
 | `--ablation` | boolean | false | Also score each retrieval layer switched off in turn, to see what each contributes. |
 | `--condition` | text | unset | Label an established corpus condition (currently: resolved_entities). |
 | `--snapshot` | text | unset | Record this corpus snapshot name in the report. |
@@ -775,7 +889,9 @@ $ sci-rag eval answers [OPTIONS]
 |---|---|---|---|
 | `--questions` | path | unset | Seed questions JSONL. |
 | `--profile` | text | deep | Retrieval profile for answer generation. |
-| `--limit` | integer | 8 | Sources per answer. |
+| `--limit` | integer range | unset | Sources per answer. Omit to use the mode's domain profile setting. |
+| `--mode` | strict \| synthesis | unset | Answer contract to evaluate: strict or synthesis. Omit for the domain setting. |
+| `--max-per-document` | integer range | unset | Cap chunks per document before overflow backfill (0 disables any domain cap). |
 | `--judge-model` | text | unset | Judge model spec, 'model' or 'provider:model'. Overrides SCI_RAG_JUDGE_MODEL. |
 | `--snapshot` | text | unset | Record this corpus snapshot name in the report. |
 | `--compressed` | boolean | false | Summarize each retrieved source before answering, as a separate condition to compare. |

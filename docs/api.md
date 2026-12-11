@@ -26,7 +26,34 @@ The operator configures keys as a JSON map in `SCI_RAG_API_KEYS`:
 | `corpus:read` | document catalog and `/v1/status` |
 | `byo_llm` | may supply `llm_api_key` per request |
 
-With no keys configured, the server runs **open** and warns loudly at startup; that is for localhost development only. `GET /health` and `GET /v1/corpus-manifest` never require auth.
+With no keys configured, the server runs **open** and warns loudly at startup; that is for localhost development only. Startup fails closed if any document has `visibility="internal"` and no auth backend is configured. `GET /health` and `GET /v1/corpus-manifest` never require auth (`corpus-manifest` counts `visibility="external"` documents only).
+
+### Identity-bound visibility and license ceilings
+
+Both static keys in `SCI_RAG_API_KEYS` and OAuth 2.1 policy entries can bind two orthogonal server-side ceilings:
+
+* `allowed_visibilities`: controls document **existence** (`"external"` vs. `"internal"`). A caller lacking `"internal"` never sees `visibility="internal"` documents in catalog listings, stats, citations, entity lookups, or retrieval, and receives `404` on direct `GET /v1/documents/{id}`.
+* `allowed_license_classes`: controls **content access** (`public`, `open_commercial`, `open_noncommercial`, `restricted`, `unknown`). Caller-supplied `license_classes` filters are intersected with this ceiling (callers can narrow, never widen; an empty intersection returns zero results). For `visibility="external"` + `license_class="restricted"` papers, external callers can still inspect bibliographic metadata and DOI (`previews_restricted: true`) while chunk previews, answers, and verbatim knowledge-graph quotes are withheld.
+
+```json
+{
+  "external-app-key": {
+    "scopes": ["retrieval:query", "retrieval:answer", "corpus:read"],
+    "allowed_visibilities": ["external"],
+    "allowed_license_classes": ["public", "open_commercial", "open_noncommercial"],
+    "rate_limit_per_minute": 60
+  }
+}
+```
+
+### MCP OAuth 2.1 with built-in Google OIDC
+
+For collaborator MCP clients (Claude Code, Antigravity, local MCP clients), you can enable built-in OAuth 2.1 + PKCE + Dynamic Client Registration (DCR) backed by Google OIDC alongside `SCI_RAG_API_KEYS`:
+
+1. Set `SCI_RAG_OAUTH_ISSUER_URL`, `SCI_RAG_OAUTH_CLIENT_ID`, `SCI_RAG_OAUTH_CLIENT_SECRET`, `SCI_RAG_OAUTH_JWT_KEYS` (JSON map of `kid` to 32+ byte HS256 secret), and `SCI_RAG_OAUTH_POLICY` (fail-closed JSON mapping verified domains/emails to scopes and ceilings). Partial OAuth configuration raises an error at startup rather than falling back to open mode.
+2. Root-level discovery endpoints (`/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authorization-server`), `/register`, `/authorize`, `/token`, `/revoke`, and `/oauth/callback` are mounted automatically.
+3. Unauthenticated requests to `/mcp` receive `401` with `WWW-Authenticate: Bearer resource_metadata="..."`. Clients register a loopback redirect URI (`http://127.0.0.1:*`, `http://localhost:*`, or `http://[::1]:*` by default; optional remote `https://` connectors via `SCI_RAG_OAUTH_ALLOWED_REDIRECT_URIS`), sign in through Google (`openid email`), and receive short-lived RFC 8707 resource-bound JWT access tokens (30 min default) plus PostgreSQL-backed rotated refresh tokens with family reuse detection.
+4. Machine clients (such as a Streamlit frontend or CI job) continue authenticating via `SCI_RAG_API_KEYS` and `X-API-Key` through `CompositeAuthBackend`.
 
 ## Errors
 
@@ -105,23 +132,25 @@ A grounded, cited answer. Two modes in one endpoint:
 **Streaming (default).** `"stream": true` returns Server-Sent Events:
 
 ```
-event: retrieval_started   data: {"profile": "deep"}
+event: retrieval_started   data: {"profile": "deep", "mode": "strict"}
 event: retrieval_done      data: {"item_count": 8, "degraded_stages": [], "traces": [...]}
 event: compression_done    data: {"enabled": true, "prompt_tokens_before": 1408, "prompt_tokens_after": 462, ...}
-event: generation_started  data: {"model": "gemini-3.6-flash"}
+event: generation_started  data: {"model": "gemini-3.6-flash", "mode": "strict"}
 event: delta               data: {"text": "Given its ash content, ..."}   (repeats)
 event: citations           data: {"citations": [{"index": 1, "title": "...", "cited": true, ...}]}
 event: done                data: {"finish_reason": "stop"}
 ```
 
-`finish_reason` is `stop` for a generated answer, `no_sources` when the allowed scope holds no matching material, `no_relevant_sources` when what was retrieved does not support an answer, and `retrieval_timeout` when evidence stages ran out of budget. The last carries `timed_out_stages`, which distinguishes an unreachable corpus from an empty one.
+`finish_reason` is `stop` for a generated answer, `no_sources` when the allowed scope holds no matching material, `no_relevant_sources` when what was retrieved does not support an answer, `followup_unresolved` when a follow-up rewrite timed out or errored and raw retrieval returned no hits, and `retrieval_timeout` when evidence stages ran out of budget. The last carries `timed_out_stages`, which distinguishes an unreachable corpus from an empty one.
 
 An `error` event (`code`, `message`) replaces the tail on failure.
 
-**JSON.** `"stream": false` returns one body: `answer`, `model`,
+**JSON.** `"stream": false` returns one body: `answer`, `model`, `mode`, `audience`, optional `standalone_query` (populated when `history` triggered a rewrite),
 `citations` (with a `cited` flag per source), `traces`,
 `degraded_stages`, measured `prompt_tokens_before` and
 `prompt_tokens_after`, plus compression failure and dropped-source counts.
+
+**Answer modes, audience level, diversity, and follow-up turns.** Set `mode` to `"strict"` (concise, purely extractive) or `"synthesis"` (cross-source comparisons and transparent unit conversions anchored to numbered citations). Set `audience` to `"plain"` (general-reader framing that defines jargon in parentheses), `"practitioner"` (applied, policy, and industry framing), or `"technical"` (full scientific precision); omit `audience` to use the domain profile's `answer.audience` default. Audience tuning changes vocabulary and framing only and never relaxes inline citations or grounding rules. Omit `mode`, `top_k`, or `max_per_document` to use the domain profile's per-mode `answer.strict` or `answer.synthesis` defaults; pass `max_per_document: 0` to disable any domain cap explicitly. When active, `Retriever` emits a content-free `diversify` stage trace (also available on `POST /v1/query` and MCP `search_corpus`). Pass `history` (up to 12 prior `user`/`assistant` turns) on REST chat follow-ups to rewrite pronouns into a `standalone_query` under an 8-second timeout before retrieval; raw assistant turns never enter the answer generation prompt, a numeric-token guard rejects rewrites introducing numbers absent from user turns, and `query_rewrite` appears as a content-free stage trace. REST clients that pass `history` are responsible for filtering prior turns to the active request scope (license classes and metadata windows). The default `max_tokens` budget is `8192` so reasoning models have headroom for internal thinking and multi-source synthesis.
 
 Set `include_compression` to `true` or `false` to override the domain's `compression.enabled` setting. Compression scores chunks by relevance and summarizes them before prompt assembly. The shipped demo enables it after the judged-answer gate in [Evaluate your pipeline](evaluation.md). A new domain should run that gate before enabling it.
 
@@ -133,7 +162,7 @@ Known retracted documents are excluded from answers by default. The flag comes f
 
 ### GET /v1/documents and GET /v1/documents/{id}
 
-The corpus catalog (scope `corpus:read`): paginated summaries with title, source, license class, authors, and counts. Filters: `search` (title substring), `source`, `license_class`. The detail view adds the formatted citation, source ref, and chunk previews.
+The corpus catalog (scope `corpus:read`): paginated summaries with title, source, theme, license class, authors, and counts. Filters: `search` (title substring), `source`, `theme`, `license_class`. The detail view adds the formatted citation, source ref, and chunk previews.
 
 ### GET /v1/status, GET /health, GET /v1/corpus-manifest
 
@@ -150,8 +179,8 @@ The eight tools:
 
 | Tool | Use it to |
 |------|-----------|
-| `search_corpus(query, top_k, deep, license_classes, year_min, year_max, journals)` | get ranked evidence chunks to reason over yourself |
-| `answer_question(query, top_k, license_classes)` | get a grounded answer with numbered citations |
+| `search_corpus(query, top_k, deep, license_classes, year_min, year_max, journals, max_per_document)` | get ranked evidence chunks to reason over yourself |
+| `answer_question(query, top_k, mode, max_per_document, license_classes)` | get a grounded answer (`strict` or `synthesis`) with numbered citations |
 | `get_document(document_id)` | inspect a cited source: metadata, license, chunk previews |
 | `get_citations(document_id)` | follow its references and the corpus documents that cite it |
 | `search_entities(name_contains, entity_type, limit)` | find knowledge-graph entities by name |

@@ -29,7 +29,8 @@ SETTING_DESCRIPTIONS = {
     "database_url": "Async SQLAlchemy URL for Postgres with pgvector.",
     "google_api_key": "Google AI Studio key. It takes precedence over Vertex when both are set.",
     "gcp_project": "Google Cloud project used for Vertex AI credentials.",
-    "gcp_location": "Vertex AI region.",
+    "gcp_location": "Vertex AI region for generation models.",
+    "gcp_embedding_location": "Optional Vertex AI region for embeddings; unset inherits a regional gcp_location or falls back to us-central1 when gcp_location is global.",
     "embedding_provider": "Embedding route: Google semantic embeddings or the deterministic offline hash provider.",
     "embedding_model": "Provider model identifier stamped into stored embedding versions.",
     "embedding_dim": "Fixed vector width. Changing it on a populated schema requires migration and re-embedding.",
@@ -45,10 +46,24 @@ SETTING_DESCRIPTIONS = {
     "provider_call_timeout_s": "Extra budget for a stage that calls an embedding or generation provider before its database work: vector, community, graph, and HyDE.",
     "domain_dir": "Path to the validated domain profile and prompts.",
     "data_dir": "Base path for corpus data and snapshots.",
+    "image_bucket": "Optional GCS bucket name for storing and serving extracted figure PNGs. Unset uses local filesystem storage.",
+    "image_dir": "Local directory for storing extracted figure PNGs when no GCS bucket is configured.",
+    "extract_figures": "Default for extracting embedded PDF figures and captions into dedicated chunks when a manifest row or CLI flag does not specify it.",
+    "allow_external_figures": "When `false` (the default), figure PNGs and `image_url` links are served only to callers with `internal` visibility, failing closed against third-party reprinted figures in open-access papers.",
     "server_host": "Host interface for the FastAPI server.",
     "server_port": "Port for REST, OpenAPI, and streamable HTTP MCP.",
     "api_keys": "JSON map of bearer key to scopes, rate limit, and optional model-key binding. Unset is open localhost mode.",
     "cors_origins": "Comma-separated origins accepted by the server CORS middleware.",
+    "oauth_issuer_url": "Canonical public base URL of this server when MCP OAuth 2.1 is enabled (for example `https://kb.example.org`).",
+    "oauth_resource_url": "Canonical RFC 8707 resource URL for MCP access tokens; defaults to `<oauth_issuer_url>/mcp`.",
+    "oauth_provider": "Upstream OIDC identity provider preset (`google`).",
+    "oauth_client_id": "OAuth 2.0 Web Application client ID issued by the upstream OIDC provider.",
+    "oauth_client_secret": "OAuth 2.0 Web Application client secret stored in Secret Manager or environment.",
+    "oauth_jwt_keys": "JSON map of `kid` to 32+ byte HS256 signing secret; first key signs, all keys verify for rotation.",
+    "oauth_policy": "Fail-closed JSON access policy mapping verified domains and emails to scopes, visibility, and license ceilings.",
+    "oauth_allowed_redirect_uris": "Optional comma-separated exact `https://` DCR redirect URIs beyond the loopback-only default.",
+    "oauth_access_token_ttl_s": "Lifetime in seconds for minted stateless JWT access tokens.",
+    "oauth_refresh_token_ttl_s": "Lifetime in seconds for rotated PostgreSQL-backed refresh tokens.",
 }
 
 DOMAIN_DESCRIPTIONS = {
@@ -64,6 +79,11 @@ DOMAIN_DESCRIPTIONS = {
     "query_classes[].name": "Query-class identifier.",
     "query_classes[].keywords": "Lowercase terms matched against tokenized questions.",
     "query_classes[].hyde_instruction": "Domain-specific style for the hypothetical evidence passage.",
+    "themes": "Optional high-level corpus themes used to group documents and exploration views.",
+    "themes[].name": "Canonical theme identifier referenced by manifest `theme` values.",
+    "themes[].label": "Display label for the theme in user interfaces.",
+    "themes[].color": "Optional hex color accent for the theme.",
+    "themes[].description": "Short explanation of what documents belong to this theme.",
     "retrieval": "Fusion, candidate, graph-confidence, and optional reranker tuning.",
     "retrieval.weights": "Per-layer multipliers used by weighted reciprocal rank fusion.",
     "retrieval.rrf_k": "RRF smoothing constant.",
@@ -80,6 +100,20 @@ DOMAIN_DESCRIPTIONS = {
     "retrieval.reranker.model": "Optional model override for the local cross-encoder.",
     "compression.enabled": (
         "Shipped domain-profile default; change only after paired judged-answer evidence."
+    ),
+    "answer": "Grounded answer contract and per-mode retrieval defaults.",
+    "answer.mode": "Default answer contract when a request omits mode: strict or synthesis.",
+    "answer.strict": "Default source budget and per-document cap for strict mode.",
+    "answer.strict.top_k": "Default number of retrieved sources for strict answers.",
+    "answer.strict.max_per_document": (
+        "Maximum chunks taken from one document in strict mode before overflow backfill "
+        "(use null in YAML for no cap; requests accept 0 to disable a domain cap)."
+    ),
+    "answer.synthesis": "Default source budget and per-document cap for synthesis mode.",
+    "answer.synthesis.top_k": "Default number of retrieved sources for synthesis answers.",
+    "answer.synthesis.max_per_document": (
+        "Maximum chunks taken from one document in synthesis mode before overflow backfill "
+        "(use null in YAML for no cap; requests accept 0 to disable a domain cap)."
     ),
 }
 
@@ -134,7 +168,10 @@ MANIFEST_DESCRIPTIONS = {
     "url": "Where the document came from, for the citation.",
     "license_class": "Redistribution rights: `public`, `open_commercial`, `open_noncommercial`, `restricted`, or `unknown`. Never drafted; `unknown` is excluded from any request that restricts rights.",
     "license_source": "The sentence or signal the license class was based on, kept as evidence.",
+    "visibility": "Confidentiality tier orthogonal to copyright: `external` (default for published literature) or `internal` (existence-hidden from external callers).",
     "source": "Your own grouping label, such as `journal_papers` or `agency_reports`. Becomes a retrieval filter.",
+    "theme": "Optional subject theme identifier (matching `domain.yaml` `themes[].name`) used to group and filter documents.",
+    "extract_figures": "Optional per-document override (`true` or `false`) for extracting embedded PDF figures and captions into dedicated chunks. Unset uses `--extract-figures` or `SCI_RAG_EXTRACT_FIGURES`.",
 }
 
 SEED_DESCRIPTIONS = {

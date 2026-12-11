@@ -34,7 +34,7 @@ async def status(
     request: Request, auth: AuthContext = require_scopes("corpus:read")
 ) -> StatsResponse:
     service: RagService = request.app.state.service
-    stats = await service.stats()
+    stats = await service.stats(visibilities=auth.resolve_visibilities())
     return StatsResponse(**stats)
 
 

@@ -30,6 +30,15 @@ class QueryRequest(BaseModel):
     include_rerank: bool | None = Field(
         None, description="Override the post-fusion reranker (off unless the domain enables it)."
     )
+    max_per_document: int | None = Field(
+        None,
+        ge=0,
+        le=20,
+        description=(
+            "Maximum chunks taken from any single document before overflow backfill; "
+            "0 or omit applies no per-document cap."
+        ),
+    )
     license_classes: list[str] | None = Field(
         None,
         description="Allowlist of license classes; omit for all. An empty list returns nothing.",
@@ -91,6 +100,11 @@ class RetrievedItemModel(BaseModel):
     license_class: str
     source: str
     is_table: bool = False
+    is_figure: bool = False
+    figure_id: str | None = None
+    figure_label: str | None = None
+    page_number: int | None = None
+    image_url: str | None = None
 
 
 class QueryResponse(BaseModel):
@@ -104,11 +118,54 @@ class QueryResponse(BaseModel):
     )
 
 
+class ConversationTurnModel(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
 class AnswerRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=2000)
-    top_k: int = Field(8, ge=1, le=20, description="Sources given to the model.")
+    top_k: int | None = Field(
+        None,
+        ge=1,
+        le=20,
+        description="Sources given to the model; omit to use the domain's answer.top_k default.",
+    )
     profile: Literal["interactive", "deep"] = "deep"
-    max_tokens: int = Field(2048, ge=64, le=8192)
+    mode: Literal["strict", "synthesis"] | None = Field(
+        None,
+        description=(
+            "Answer contract: 'strict' keeps answers tightly extractive; 'synthesis' allows "
+            "cross-source comparisons and unit math anchored to citations. Omit for the domain "
+            "default."
+        ),
+    )
+    audience: Literal["plain", "practitioner", "technical"] | None = Field(
+        None,
+        description=(
+            "Reader technical level: 'plain' for general readers, 'practitioner' for "
+            "applied/policy/industry readers, or 'technical' for domain scientists and engineers. "
+            "Omit for the domain default."
+        ),
+    )
+    max_per_document: int | None = Field(
+        None,
+        ge=0,
+        le=20,
+        description=(
+            "Maximum chunks taken from any single document before overflow backfill. "
+            "Pass 0 to disable a domain cap; omit for the mode's domain default."
+        ),
+    )
+    history: list[ConversationTurnModel] | None = Field(
+        None,
+        max_length=12,
+        description=(
+            "Optional prior conversation turns used only to rewrite follow-up references into "
+            "a standalone search query; never passed to answer generation."
+        ),
+    )
+    max_tokens: int = Field(8192, ge=64, le=8192)
     stream: bool = Field(True, description="true = Server-Sent Events; false = one JSON response.")
     include_compression: bool | None = Field(
         None,
@@ -157,12 +214,23 @@ class CitationModel(BaseModel):
     chunk_id: str | None
     section_path: str | None
     cited: bool
+    excerpt: str | None = None
+    doi: str | None = None
+    source_ref: str | None = None
+    is_figure: bool = False
+    figure_id: str | None = None
+    figure_label: str | None = None
+    page_number: int | None = None
+    image_url: str | None = None
 
 
 class AnswerResponse(BaseModel):
     request_id: str
     answer: str
     model: str
+    mode: Literal["strict", "synthesis"]
+    audience: Literal["plain", "practitioner", "technical"] = "technical"
+    standalone_query: str | None = None
     citations: list[CitationModel]
     traces: list[StageTraceModel]
     degraded_stages: list[str] = Field(default_factory=list)
@@ -176,6 +244,7 @@ class DocumentSummary(BaseModel):
     id: str
     title: str
     source: str
+    theme: str | None = None
     license_class: str
     authors: list[str]
     publication_year: int | None
@@ -196,6 +265,7 @@ class ChunkPreview(BaseModel):
     chunk_index: int
     section_path: str | None
     is_table: bool
+    is_figure: bool = False
     preview: str
 
 
@@ -204,6 +274,7 @@ class DocumentDetail(DocumentSummary):
     formatted_citation: str | None
     page_count: int | None
     chunks: list[ChunkPreview]
+    previews_restricted: bool = False
 
 
 class HealthResponse(BaseModel):

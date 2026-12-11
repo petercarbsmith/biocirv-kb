@@ -34,7 +34,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 PROMPT_NAME = "prompt_localization"
 
 #: The prompts that are wording, and nothing else.
-EDITABLE_PROMPTS: tuple[str, ...] = ("entity_extraction", "answer")
+EDITABLE_PROMPTS: tuple[str, ...] = ("entity_extraction", "answer", "answer_synthesis")
 
 #: Prompts this drafter will not touch, and why. The reason is shown to the
 #: user, because "no" without a reason reads as an arbitrary limit and invites
@@ -59,6 +59,11 @@ REFUSED_PROMPTS: dict[str, str] = {
     "ontology_draft": (
         "This is the drafting machinery itself. Rewriting it with the drafter would "
         "change how future drafts are made, with nothing left to compare against."
+    ),
+    "query_rewrite": (
+        "Follow-up query rewriting defines the JSON schema parsed before retrieval "
+        "(standalone_query). Rewording it with the localization drafter risks breaking "
+        "that schema."
     ),
 }
 

@@ -41,6 +41,15 @@ class QueryClassSpec(BaseModel):
     hyde_instruction: str = ""
 
 
+class ThemeSpec(BaseModel):
+    """A high-level corpus theme used to organize documents and exploration."""
+
+    name: str
+    label: str = ""
+    color: str = ""
+    description: str = ""
+
+
 class RerankerTuning(BaseModel):
     """The post-fusion rerank stage. Off until an ablation earns it a place.
 
@@ -131,16 +140,115 @@ class CompressionTuning(BaseModel):
     )
 
 
+AnswerMode = Literal["strict", "synthesis"]
+AudienceLevel = Literal["plain", "practitioner", "technical"]
+
+DEFAULT_AUDIENCE_INSTRUCTIONS: dict[AudienceLevel, str] = {
+    "plain": (
+        "Audience: general reader. Lead with a clear plain-language takeaway before details. "
+        "Avoid unnecessary jargon; when a technical term, chemical, or acronym from the sources is "
+        "needed, briefly define it in parentheses. Keep cited numbers and units accurate and add "
+        "brief context for what they mean, without inventing analogies or mechanisms not stated "
+        "in the sources."
+    ),
+    "practitioner": (
+        "Audience: practitioner, policymaker, or industry stakeholder. Use standard field terms "
+        "without textbook definitions, while briefly unpacking lab-specific or chemical "
+        "acronyms. Emphasize practical trade-offs, feasibility, costs, yields, and operational or "
+        "regulatory context grounded in the sources."
+    ),
+    "technical": (
+        "Audience: domain scientist or engineer. Write with full technical precision using exact "
+        "scientific, analytical, process, and regulatory terminology from the sources. Preserve "
+        "full quantitative detail, units, operating conditions, and system boundaries without "
+        "simplifying."
+    ),
+}
+
+
+class AnswerModeTuning(BaseModel):
+    """Per-mode source budget and per-document diversity cap."""
+
+    top_k: int = Field(
+        default=8,
+        ge=1,
+        le=20,
+        description="Default number of retrieved sources passed to answer generation in this mode.",
+    )
+    max_per_document: int | None = Field(
+        default=None,
+        ge=1,
+        le=20,
+        description=(
+            "Maximum chunks taken from a single document before overflow backfill in this mode. "
+            "Unset applies no per-document cap."
+        ),
+    )
+
+
+class AnswerTuning(BaseModel):
+    """Grounded answer contract and per-mode retrieval defaults.
+
+    Defaults keep the single-pass extractive contract until a domain profile
+    or caller opts into cross-source synthesis or a per-document chunk cap.
+    Keeping budgets per mode prevents ``strict`` requests from inheriting a
+    wider ``synthesis`` budget silently.
+    """
+
+    mode: AnswerMode = Field(
+        default="strict",
+        description=(
+            "Default answer contract when a request omits mode: 'strict' keeps answers "
+            "tightly extractive; 'synthesis' allows cross-source comparisons and transparent "
+            "unit conversions anchored to numbered citations."
+        ),
+    )
+    audience: AudienceLevel = Field(
+        default="technical",
+        description=(
+            "Default reader technical level when a request omits audience: 'plain' for "
+            "general readers, 'practitioner' for applied/policy/industry readers, or "
+            "'technical' for domain scientists and engineers."
+        ),
+    )
+    audiences: dict[AudienceLevel, str] = Field(
+        default_factory=lambda: dict(DEFAULT_AUDIENCE_INSTRUCTIONS),
+        description=(
+            "Per-audience presentation instructions injected into the $AUDIENCE_INSTRUCTIONS "
+            "prompt slot. Controls vocabulary and framing without relaxing citation or grounding rules."
+        ),
+    )
+    strict: AnswerModeTuning = Field(
+        default_factory=AnswerModeTuning,
+        description="Default source budget and per-document cap for strict mode.",
+    )
+    synthesis: AnswerModeTuning = Field(
+        default_factory=AnswerModeTuning,
+        description="Default source budget and per-document cap for synthesis mode.",
+    )
+
+    def tuning_for(self, mode: AnswerMode) -> AnswerModeTuning:
+        return self.synthesis if mode == "synthesis" else self.strict
+
+    def audience_instructions_for(self, audience: AudienceLevel) -> str:
+        return self.audiences.get(audience) or DEFAULT_AUDIENCE_INSTRUCTIONS[audience]
+
+
 class DomainConfig(BaseModel):
     name: str
     description: str = ""
     entity_types: list[EntityTypeSpec] = Field(default_factory=list)
     relation_types: list[RelationTypeSpec] = Field(default_factory=list)
     query_classes: list[QueryClassSpec] = Field(default_factory=list)
+    themes: list[ThemeSpec] = Field(default_factory=list)
     retrieval: RetrievalTuning = Field(default_factory=RetrievalTuning)
     compression: CompressionTuning = Field(
         default_factory=CompressionTuning,
         description="Question-aware chunk compression before answer prompt assembly.",
+    )
+    answer: AnswerTuning = Field(
+        default_factory=AnswerTuning,
+        description="Grounded answer contract and per-document source diversity.",
     )
 
 
@@ -160,6 +268,10 @@ class DomainProfile:
     @property
     def relation_type_names(self) -> list[str]:
         return [r.name for r in self.config.relation_types]
+
+    @property
+    def theme_names(self) -> list[str]:
+        return [t.name for t in self.config.themes]
 
     def prompt(self, template_name: str) -> Template:
         path = self.directory / "prompts" / f"{template_name}.md"

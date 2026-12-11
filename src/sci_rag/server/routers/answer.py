@@ -28,11 +28,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from typing import get_args
 
 from fastapi import APIRouter, Request
 from sse_starlette.sse import EventSourceResponse, ServerSentEvent
 
-from sci_rag.answer import AnswerEvent
+from sci_rag.answer import AnswerEvent, ConversationTurn
+from sci_rag.domain import AnswerMode, AudienceLevel
 from sci_rag.server.auth import AuthContext, require_scopes
 from sci_rag.server.errors import ApiError, request_id_var
 from sci_rag.server.routers.query import result_to_models
@@ -45,6 +47,7 @@ from sci_rag.server.schemas import (
 from sci_rag.server.service import RagService
 
 router = APIRouter(tags=["answers"])
+_AUDIENCE_LEVELS = get_args(AudienceLevel)
 
 
 def _public_data(event: AnswerEvent) -> dict:
@@ -70,12 +73,22 @@ async def answer(
 ) -> EventSourceResponse | AnswerResponse:
     service: RagService = request.app.state.service
     api_key_override = _resolve_byo_key(body, auth)
+    history = (
+        [ConversationTurn(role=t.role, content=t.content) for t in body.history]
+        if body.history
+        else None
+    )
     events = service.answer_stream(
         body.query,
         profile=body.profile,
         top_k=body.top_k,
+        mode=body.mode,
+        audience=body.audience,
+        max_per_document=body.max_per_document,
+        history=history,
         max_tokens=body.max_tokens,
-        license_classes=body.license_classes,
+        license_classes=auth.resolve_license_classes(body.license_classes),
+        visibilities=auth.resolve_visibilities(),
         sources=body.sources,
         year_min=body.year_min,
         year_max=body.year_max,
@@ -101,6 +114,9 @@ async def _collect(events: AsyncIterator[AnswerEvent], request_id: str) -> Answe
     traces: list[StageTraceModel] = []
     degraded: list[str] = []
     model = ""
+    mode: AnswerMode = "strict"
+    audience: AudienceLevel = "technical"
+    standalone_query: str | None = None
     prompt_tokens_before = 0
     prompt_tokens_after = 0
     compression_failure_count = 0
@@ -108,11 +124,22 @@ async def _collect(events: AsyncIterator[AnswerEvent], request_id: str) -> Answe
     async for event in events:
         if event.type == "delta":
             text_parts.append(event.data["text"])
+        elif event.type == "retrieval_started":
+            if event.data.get("mode") in ("strict", "synthesis"):
+                mode = event.data["mode"]
+            if event.data.get("audience") in _AUDIENCE_LEVELS:
+                audience = event.data["audience"]
         elif event.type == "retrieval_done":
             _items, traces = result_to_models(event.data["_result"])
             degraded = event.data["degraded_stages"]
+            if "standalone_query" in event.data:
+                standalone_query = event.data["standalone_query"]
         elif event.type == "generation_started":
             model = event.data["model"]
+            if event.data.get("mode") in ("strict", "synthesis"):
+                mode = event.data["mode"]
+            if event.data.get("audience") in _AUDIENCE_LEVELS:
+                audience = event.data["audience"]
         elif event.type == "compression_done":
             prompt_tokens_before = event.data["prompt_tokens_before"]
             prompt_tokens_after = event.data["prompt_tokens_after"]
@@ -128,6 +155,9 @@ async def _collect(events: AsyncIterator[AnswerEvent], request_id: str) -> Answe
         request_id=request_id,
         answer="".join(text_parts),
         model=model,
+        mode=mode,
+        audience=audience,
+        standalone_query=standalone_query,
         citations=citations,
         traces=traces,
         degraded_stages=degraded,

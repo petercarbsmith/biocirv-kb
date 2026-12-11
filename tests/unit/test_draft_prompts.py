@@ -36,11 +36,17 @@ DOMAIN_DIR = REPO_ROOT / "domain"
 
 
 def test_only_the_wording_prompts_are_editable() -> None:
-    assert set(EDITABLE_PROMPTS) == {"entity_extraction", "answer"}
+    assert set(EDITABLE_PROMPTS) == {"entity_extraction", "answer", "answer_synthesis"}
 
 
 def test_the_judge_prompts_are_refused_by_name() -> None:
-    for name in ("judge_grounding", "judge_correctness", "snippet_compression", "ontology_draft"):
+    for name in (
+        "judge_grounding",
+        "judge_correctness",
+        "snippet_compression",
+        "ontology_draft",
+        "query_rewrite",
+    ):
         assert name in REFUSED_PROMPTS
         assert REFUSED_PROMPTS[name], f"{name} needs a reason a user can read"
 

@@ -54,6 +54,8 @@ class ServerMockLLM(LLMClient):
             )
         if '"entities"' in prompt:
             return '{"entities": []}'
+        if '"standalone_query"' in prompt:
+            return '{"standalone_query": "Colusa Basin rice straw availability"}'
         return "A hypothetical passage about residue availability."
 
     async def _stream_impl(self) -> AsyncIterator[str]:

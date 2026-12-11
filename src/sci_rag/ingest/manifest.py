@@ -40,7 +40,26 @@ class CorpusEntry(BaseModel):
     url: str | None = None
     license_class: str = "unknown"
     license_source: str | None = None
+    visibility: Literal["external", "internal"] = "external"
     source: str = "local"
+    theme: str | None = None
+    extract_figures: bool | None = None
+
+    @field_validator("visibility", mode="before")
+    @classmethod
+    def _normalize_visibility(cls, value: str | None) -> str:
+        if value is None:
+            return "external"
+        cleaned = str(value).strip().lower()
+        return cleaned or "external"
+
+    @field_validator("theme", mode="after")
+    @classmethod
+    def _normalize_theme(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
     @field_validator("license_class", mode="before")
     @classmethod

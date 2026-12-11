@@ -32,11 +32,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from sci_rag.config import Settings, get_settings
 from sci_rag.db.engine import get_session_factory
-from sci_rag.db.models import Chunk, Document, KgCommunity
+from sci_rag.db.models import Chunk, Document, DocumentFigure, KgCommunity
 from sci_rag.domain import DomainProfile, RerankerTuning, load_domain
 from sci_rag.embed import EmbeddingProvider, QueryEmbeddingCache, get_embedder
 from sci_rag.llm import LLMClient, get_llm
-from sci_rag.retrieve.fusion import rrf_fuse
+from sci_rag.retrieve.fusion import diversify_items, rrf_fuse
 from sci_rag.retrieve.rerank import Reranker, build_reranker
 from sci_rag.retrieve.router import route
 from sci_rag.retrieve.stages import (
@@ -133,6 +133,7 @@ class Retriever:
         graph_confidence_weighted: bool | None = None,
         graph_include_citations: bool | None = None,
         use_query_cache: bool | None = None,
+        max_per_document: int | None = None,
     ) -> RetrievalResult:
         scope = scope or RetrievalScope()
         query = query.strip()
@@ -296,25 +297,45 @@ class Retriever:
 
         rerank_cfg = self.domain.config.retrieval.reranker
         rerank_on = include_rerank if include_rerank is not None else rerank_cfg.enabled
+        effective_doc_cap = (
+            max_per_document if max_per_document is not None and max_per_document > 0 else None
+        )
+        # When per-document diversity is active, resolve a wider pool so
+        # held-back repeats from one long report can be replaced by distinct
+        # documents without shrinking the returned list below `limit`.
+        diversify_pool = max(limit, min(50, limit * 2)) if effective_doc_cap is not None else limit
+        fuse_limit = max(diversify_pool, rerank_cfg.pool) if rerank_on else diversify_pool
 
         fused = rrf_fuse(
             layer_results,
             weights=self.domain.config.retrieval.weights,
             k=self.domain.config.retrieval.rrf_k,
-            # With rerank on, fuse a wider pool so the reranker has real
-            # candidates to promote; the final cut back to `limit` happens
-            # after (or instead of) reranking.
-            limit=max(limit, rerank_cfg.pool) if rerank_on else limit,
+            limit=fuse_limit,
         )
         items = await self._resolve(fused, scope)
 
         if not rerank_on:
             traces.append(StageTrace(stage="rerank", status="disabled"))
-            return RetrievalResult(items=items[:limit], traces=traces, profile=profile)
+        else:
+            items, rerank_trace = await self._rerank(
+                query, items, diversify_pool, rerank_cfg, pool_limit=fuse_limit
+            )
+            traces.append(rerank_trace)
 
-        items, rerank_trace = await self._rerank(query, items, limit, rerank_cfg)
-        traces.append(rerank_trace)
-        return RetrievalResult(items=items, traces=traces, profile=profile)
+        if effective_doc_cap is not None:
+            div_start = time.monotonic()
+            items = diversify_items(items, limit=limit, max_per_document=effective_doc_cap)
+            traces.append(
+                StageTrace(
+                    stage="diversify",
+                    status="success" if items else "empty",
+                    duration_ms=int((time.monotonic() - div_start) * 1000),
+                    candidate_count=len(items),
+                )
+            )
+            return RetrievalResult(items=items, traces=traces, profile=profile)
+
+        return RetrievalResult(items=items[:limit], traces=traces, profile=profile)
 
     async def _rerank(
         self,
@@ -322,9 +343,11 @@ class Retriever:
         items: list[RetrievedItem],
         limit: int,
         cfg: RerankerTuning,
+        *,
+        pool_limit: int | None = None,
     ) -> tuple[list[RetrievedItem], StageTrace]:
         """Rerank the resolved pool; any failure falls back to fused order."""
-        pool = items[: cfg.pool]
+        pool = items[: max(cfg.pool, pool_limit or cfg.pool)]
         start = time.monotonic()
         status = "success"
         ranked = pool
@@ -395,12 +418,20 @@ class Retriever:
                         Chunk.content,
                         Chunk.section_path,
                         Chunk.is_table,
+                        Chunk.is_figure,
                         Document.title,
                         Document.formatted_citation,
                         Document.license_class,
                         Document.source,
+                        Document.doi,
+                        Document.source_ref,
+                        DocumentFigure.id.label("figure_id"),
+                        DocumentFigure.figure_label,
+                        DocumentFigure.page_number,
+                        DocumentFigure.image_uri,
                     )
                     .join(Document, Chunk.document_id == Document.id)
+                    .outerjoin(DocumentFigure, DocumentFigure.chunk_id == Chunk.id)
                     # Scope was applied inside every stage; re-applying here is
                     # cheap defense in depth.
                     .where(Chunk.id.in_(chunk_ids), *scope_conditions(scope))
@@ -419,21 +450,28 @@ class Retriever:
                         license_class=row.license_class,
                         source=row.source,
                         is_table=row.is_table,
+                        doi=row.doi,
+                        source_ref=row.source_ref,
+                        is_figure=bool(row.is_figure),
+                        figure_id=row.figure_id,
+                        figure_label=row.figure_label,
+                        page_number=row.page_number,
+                        image_uri=row.image_uri,
                     )
             if community_ids:
-                rows = await session.execute(
+                community_rows = await session.execute(
                     select(KgCommunity.id, KgCommunity.title, KgCommunity.summary).where(
                         KgCommunity.id.in_(community_ids)
                     )
                 )
-                for row in rows:
-                    community_map[row.id] = RetrievedItem(
+                for comm_row in community_rows:
+                    community_map[comm_row.id] = RetrievedItem(
                         kind="community",
-                        id=row.id,
+                        id=comm_row.id,
                         score=0.0,
                         layers=[],
-                        title=f"Knowledge graph overview: {row.title}",
-                        content=row.summary or "",
+                        title=f"Knowledge graph overview: {comm_row.title}",
+                        content=comm_row.summary or "",
                         license_class="aggregate",
                         source="knowledge_graph",
                     )

@@ -36,7 +36,7 @@ _PROMPT_FILES = (
     "judge_grounding",
     "judge_correctness",
 )
-_LATEST_SCHEMA_REVISION = "0006"
+_LATEST_SCHEMA_REVISION = "0007"
 
 
 @dataclass
@@ -84,6 +84,7 @@ def _ontology_coherence_check(config: DomainConfig) -> Check:
         ("entity type", config.entity_types),
         ("relation type", config.relation_types),
         ("query class", config.query_classes),
+        ("theme", config.themes),
     ):
         seen: set[str] = set()
         for spec in specs:
@@ -216,7 +217,7 @@ def _grounding_check(questions: list[SeedQuestion], titles: set[str]) -> Check:
     )
 
 
-def _manifest_check(manifest_path: Path) -> Check | None:
+def _manifest_check(manifest_path: Path, *, known_themes: set[str] | None = None) -> Check | None:
     """Paths that still exist, and how many rows nobody has classified.
 
     Returns ``None`` when there is no manifest: a project that ingests by
@@ -256,6 +257,18 @@ def _manifest_check(manifest_path: Path) -> Check | None:
             "Unknown rights are excluded from scoped retrieval, which is the safe "
             'default. Decide them: see "Scope precedes ranking" in docs/methodology.md.',
         )
+    if known_themes:
+        unknown_themes = sorted(
+            {entry.theme for entry in entries if entry.theme and entry.theme not in known_themes}
+        )
+        if unknown_themes:
+            return Check(
+                "manifest",
+                "warn",
+                f"{len(unknown_themes)} theme(s) not declared in domain.yaml: "
+                + ", ".join(unknown_themes[:5]),
+                "Match domain.yaml themes[].name or add the missing theme definitions.",
+            )
     return Check("manifest", "ok", f"{len(entries)} row(s), every path present, rights declared")
 
 
@@ -295,6 +308,21 @@ def _google_credential_check(settings: Settings) -> Check:
     """
     mode = settings.credentials_mode()
     if mode != "none":
+        if mode == "vertex" and settings.embedding_provider == "google":
+            embed_loc = settings.resolved_embedding_gcp_location
+            gen_loc = settings.gcp_location.strip()
+            if settings.uses_embedding_location_fallback:
+                return Check(
+                    "credentials",
+                    "ok",
+                    f"mode=vertex (generation={gen_loc}, embeddings={embed_loc} via fallback from global)",
+                    "Set SCI_RAG_GCP_EMBEDDING_LOCATION explicitly to pin a regional endpoint.",
+                )
+            return Check(
+                "credentials",
+                "ok",
+                f"mode=vertex (generation={gen_loc}, embeddings={embed_loc})",
+            )
         return Check("credentials", "ok", f"mode={mode}")
     if settings.embedding_provider == "google":
         return Check(
@@ -506,7 +534,8 @@ async def _run_checks(*, probe: bool) -> list[Check]:
             )
 
     # --- corpus manifest ---------------------------------------------------
-    manifest_check = _manifest_check(settings.data_dir / "corpus.jsonl")
+    known_themes = set(domain.theme_names) if domain is not None and domain.theme_names else None
+    manifest_check = _manifest_check(settings.data_dir / "corpus.jsonl", known_themes=known_themes)
     if manifest_check is not None:
         checks.append(manifest_check)
 
@@ -813,12 +842,21 @@ async def _live_probe(settings) -> list[Check]:  # type: ignore[no-untyped-def]
             )
         )
     except Exception as exc:
+        msg = str(exc)
+        if settings.credentials_mode() == "vertex":
+            fix = (
+                "Check credentials, SCI_RAG_EMBEDDING_MODEL, and "
+                "SCI_RAG_GCP_EMBEDDING_LOCATION (Vertex serves gemini-embedding-001 "
+                "from regional endpoints such as us-central1, not global)."
+            )
+        else:
+            fix = "Check credentials and SCI_RAG_EMBEDDING_MODEL."
         checks.append(
             Check(
                 "embedding probe",
                 "fail",
-                f"{type(exc).__name__}: {str(exc)[:120]}",
-                "Check credentials and SCI_RAG_EMBEDDING_MODEL.",
+                f"{type(exc).__name__}: {msg[:120]}",
+                fix,
             )
         )
     from sci_rag.scaffold.preflight import probe_model_credentials

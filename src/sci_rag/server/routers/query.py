@@ -40,6 +40,13 @@ def result_to_models(
             license_class=item.license_class,
             source=item.source,
             is_table=item.is_table,
+            is_figure=item.is_figure,
+            figure_id=item.figure_id,
+            figure_label=item.figure_label,
+            page_number=item.page_number,
+            image_url=(
+                f"/v1/figures/{item.figure_id}/image" if item.figure_id and item.image_uri else None
+            ),
         )
         for item in result.items
     ]
@@ -66,7 +73,8 @@ async def query(
         body.query,
         profile=body.profile,
         top_k=body.top_k,
-        license_classes=body.license_classes,
+        license_classes=auth.resolve_license_classes(body.license_classes),
+        visibilities=auth.resolve_visibilities(),
         sources=body.sources,
         year_min=body.year_min,
         year_max=body.year_max,
@@ -77,6 +85,7 @@ async def query(
         include_community=body.include_community,
         include_hyde=body.include_hyde,
         include_rerank=body.include_rerank,
+        max_per_document=body.max_per_document,
     )
     items, traces = result_to_models(result, include_content=body.include_content)
     return QueryResponse(

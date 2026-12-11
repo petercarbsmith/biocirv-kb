@@ -7,8 +7,8 @@ tells the user how to notice it was wrong ("near zero entities means the
 ontology and the corpus are talking past each other") and then leaves them to
 fix it by hand. This module is the assisted fix.
 
-Two things it will not do. It will not touch the ``retrieval:`` and
-``compression:`` blocks, which are tuned numbers an ablation earned rather than
+Two things it will not do. It will not touch the ``retrieval:``,
+``compression:``, and ``answer:`` blocks, which are tuned numbers rather than
 domain semantics. And it will not accept a refinement that empties the
 ontology: a model asking to remove everything is a bad refinement, not an
 instruction.
@@ -42,9 +42,9 @@ NO_EXISTING_ONTOLOGY = "(none yet: this project has no ontology to refine)"
 PROPOSAL_HEADER = """\
 # Model-drafted ontology, awaiting your review.
 #
-# The retrieval: and compression: blocks below were carried over from your
-# current domain.yaml untouched. They are tuned numbers an ablation earned,
-# not domain semantics, so nothing here proposes changes to them.
+# The retrieval:, compression:, and answer: blocks below were carried over from
+# your current domain.yaml untouched. They are pipeline tuning settings, not
+# domain semantics, so nothing here proposes changes to them.
 #
 # The guiding comments from the shipped domain.yaml are not reproduced here.
 # Review this file, then move it over domain.yaml, or re-run with --apply.

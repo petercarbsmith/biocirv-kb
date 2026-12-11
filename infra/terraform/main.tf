@@ -49,6 +49,11 @@ resource "google_sql_database_instance" "db" {
     backup_configuration {
       enabled = true
     }
+    maintenance_window {
+      day          = 7 # Sunday
+      hour         = 9 # 09:00 UTC (01:00 PST / 02:00 PDT)
+      update_track = "stable"
+    }
   }
 
   deletion_protection = var.deletion_protection
@@ -251,6 +256,14 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "SCI_RAG_GCP_LOCATION"
         value = var.model_location
       }
+      env {
+        name  = "SCI_RAG_GCP_EMBEDDING_LOCATION"
+        value = var.embedding_location
+      }
+      env {
+        name  = "SCI_RAG_IMAGE_BUCKET"
+        value = google_storage_bucket.corpus.name
+      }
 
       volume_mounts {
         name       = "cloudsql"
@@ -337,6 +350,14 @@ resource "google_cloud_run_v2_job" "ops" {
         env {
           name  = "SCI_RAG_GCP_LOCATION"
           value = var.model_location
+        }
+        env {
+          name  = "SCI_RAG_GCP_EMBEDDING_LOCATION"
+          value = var.embedding_location
+        }
+        env {
+          name  = "SCI_RAG_IMAGE_BUCKET"
+          value = google_storage_bucket.corpus.name
         }
 
         volume_mounts {

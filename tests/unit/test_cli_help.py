@@ -7,6 +7,8 @@ surface the docs promise.
 import re
 from pathlib import Path
 
+import pytest
+import typer.rich_utils
 from typer.testing import CliRunner
 
 from sci_rag.cli.main import app
@@ -16,6 +18,12 @@ from sci_rag.cli.main import app
 # slips through so these asserts are environment-independent.
 runner = CliRunner(env={"NO_COLOR": "1", "TERM": "dumb", "COLUMNS": "300"})
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+@pytest.fixture(autouse=True)
+def _disable_typer_force_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Prevent GITHUB_ACTIONS=true from locking Typer's Rich console to 80 cols."""
+    monkeypatch.setattr(typer.rich_utils, "FORCE_TERMINAL", False)
 
 
 def _plain(output: str) -> str:
@@ -28,7 +36,7 @@ def test_root_help_lists_all_commands() -> None:
     output = _plain(result.output)
     for command in ("ingest", "retrieve", "answer", "stats", "serve", "mcp", "doctor"):
         assert command in output
-    for group in ("db", "graph", "eval", "campaign", "draft"):
+    for group in ("db", "graph", "eval", "campaign", "draft", "queue"):
         assert group in output
 
 
@@ -51,6 +59,11 @@ def test_subcommand_help_screens() -> None:
         ["draft", "manifest", "--help"],
         ["draft", "ontology", "--help"],
         ["draft", "prompts", "--help"],
+        ["queue", "--help"],
+        ["queue", "add", "--help"],
+        ["queue", "list", "--help"],
+        ["queue", "approve", "--help"],
+        ["queue", "flush", "--help"],
         ["eval", "--help"],
         ["eval", "retrieval", "--help"],
         ["eval", "answers", "--help"],
@@ -74,10 +87,18 @@ def test_documented_flags_exist() -> None:
     for flag in ("--dry-run", "--apply", "--no-llm", "--threshold", "--llm-threshold"):
         assert flag in resolve_help
     eval_help = _plain(runner.invoke(app, ["eval", "retrieval", "--help"]).output)
-    for flag in ("--ablation", "--condition", "--questions", "--limit", "--snapshot"):
+    for flag in (
+        "--ablation",
+        "--condition",
+        "--questions",
+        "--limit",
+        "--max-per-document",
+        "--snapshot",
+    ):
         assert flag in eval_help
     answer_help = _plain(runner.invoke(app, ["answer", "--help"]).output)
-    assert "--include-retracted" in answer_help
+    for flag in ("--mode", "--audience", "--max-per-document", "--include-retracted"):
+        assert flag in answer_help
     enrich_help = _plain(runner.invoke(app, ["corpus", "enrich", "--help"]).output)
     for flag in ("--dry-run", "--limit", "--mailto"):
         assert flag in enrich_help
@@ -228,3 +249,31 @@ def test_every_pending_exception_still_describes_a_real_mention() -> None:
         if not any(path[: len(tokens)] == tokens for path in mentioned)
     ]
     assert stale == [], f"remove these exceptions, the documentation no longer says them: {stale}"
+
+
+def test_answer_cli_threads_audience_to_engine(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """`sci-rag answer --audience` passes the typed audience level into AnswerEngine."""
+    from sci_rag.answer import AnswerEvent
+
+    captured: dict[str, object] = {}
+
+    async def _noop_check_db() -> None:
+        return None
+
+    class _FakeEngine:
+        async def answer_stream(self, query: str, **kwargs: object):  # type: ignore[no-untyped-def]
+            captured["query"] = query
+            captured.update(kwargs)
+            yield AnswerEvent(type="delta", data={"text": "Torrefaction heats biomass [1]."})
+            yield AnswerEvent(type="done", data={"finish_reason": "stop"})
+
+    monkeypatch.setattr("sci_rag.cli.main._check_db", _noop_check_db)
+    monkeypatch.setattr("sci_rag.answer.AnswerEngine", _FakeEngine)
+
+    res = runner.invoke(app, ["answer", "What is torrefaction?", "--audience", "practitioner"])
+    assert res.exit_code == 0, res.output
+    assert captured["query"] == "What is torrefaction?"
+    assert captured["audience"] == "practitioner"
+
+    bad = runner.invoke(app, ["answer", "What is torrefaction?", "--audience", "invalid"])
+    assert bad.exit_code != 0

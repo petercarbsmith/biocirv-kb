@@ -22,7 +22,8 @@ renderer, including commented optional values.
 | `SCI_RAG_DATABASE_URL` | str | postgresql+asyncpg://sci_rag:sci_rag@localhost:5433/sci_rag | Async SQLAlchemy URL for Postgres with pgvector. |
 | `SCI_RAG_GOOGLE_API_KEY` | str \| NoneType | unset | Google AI Studio key. It takes precedence over Vertex when both are set. |
 | `SCI_RAG_GCP_PROJECT` | str \| NoneType | unset | Google Cloud project used for Vertex AI credentials. |
-| `SCI_RAG_GCP_LOCATION` | str | us-central1 | Vertex AI region. |
+| `SCI_RAG_GCP_LOCATION` | str | us-central1 | Vertex AI region for generation models. |
+| `SCI_RAG_GCP_EMBEDDING_LOCATION` | str \| NoneType | unset | Optional Vertex AI region for embeddings; unset inherits a regional gcp_location or falls back to us-central1 when gcp_location is global. |
 | `SCI_RAG_ANTHROPIC_API_KEY` | str \| NoneType | unset | Key for the direct Anthropic API. Unset uses Vertex AI, which needs only a GCP project. |
 | `SCI_RAG_OPENAI_API_KEY` | str \| NoneType | unset | Key for the OpenAI-compatible provider. Unset uses Vertex AI credentials against Model Garden. |
 | `SCI_RAG_OPENAI_BASE_URL` | str \| NoneType | unset | Endpoint for the OpenAI-compatible provider. Unset derives the Vertex Model Garden URL from the project and location. |
@@ -38,10 +39,24 @@ renderer, including commented optional values.
 | `SCI_RAG_PROVIDER_CALL_TIMEOUT_S` | float | 60.0 | Extra budget for a stage that calls an embedding or generation provider before its database work: vector, community, graph, and HyDE. |
 | `SCI_RAG_DOMAIN_DIR` | Path | domain | Path to the validated domain profile and prompts. |
 | `SCI_RAG_DATA_DIR` | Path | data | Base path for corpus data and snapshots. |
+| `SCI_RAG_IMAGE_BUCKET` | str \| NoneType | unset | Optional GCS bucket name for storing and serving extracted figure PNGs. Unset uses local filesystem storage. |
+| `SCI_RAG_IMAGE_DIR` | Path | data/processed/images | Local directory for storing extracted figure PNGs when no GCS bucket is configured. |
+| `SCI_RAG_EXTRACT_FIGURES` | bool | false | Default for extracting embedded PDF figures and captions into dedicated chunks when a manifest row or CLI flag does not specify it. |
+| `SCI_RAG_ALLOW_EXTERNAL_FIGURES` | bool | false | When `false` (the default), figure PNGs and `image_url` links are served only to callers with `internal` visibility, failing closed against third-party reprinted figures in open-access papers. |
 | `SCI_RAG_SERVER_HOST` | str | 127.0.0.1 | Host interface for the FastAPI server. |
 | `SCI_RAG_SERVER_PORT` | int | 8000 | Port for REST, OpenAPI, and streamable HTTP MCP. |
 | `SCI_RAG_API_KEYS` | str \| NoneType | unset | JSON map of bearer key to scopes, rate limit, and optional model-key binding. Unset is open localhost mode. |
 | `SCI_RAG_CORS_ORIGINS` | str | * | Comma-separated origins accepted by the server CORS middleware. |
+| `SCI_RAG_OAUTH_ISSUER_URL` | str \| NoneType | unset | Canonical public base URL of this server when MCP OAuth 2.1 is enabled (for example `https://kb.example.org`). |
+| `SCI_RAG_OAUTH_RESOURCE_URL` | str \| NoneType | unset | Canonical RFC 8707 resource URL for MCP access tokens; defaults to `<oauth_issuer_url>/mcp`. |
+| `SCI_RAG_OAUTH_PROVIDER` | 'google' | google | Upstream OIDC identity provider preset (`google`). |
+| `SCI_RAG_OAUTH_CLIENT_ID` | str \| NoneType | unset | OAuth 2.0 Web Application client ID issued by the upstream OIDC provider. |
+| `SCI_RAG_OAUTH_CLIENT_SECRET` | str \| NoneType | unset | OAuth 2.0 Web Application client secret stored in Secret Manager or environment. |
+| `SCI_RAG_OAUTH_JWT_KEYS` | str \| NoneType | unset | JSON map of `kid` to 32+ byte HS256 signing secret; first key signs, all keys verify for rotation. |
+| `SCI_RAG_OAUTH_POLICY` | str \| NoneType | unset | Fail-closed JSON access policy mapping verified domains and emails to scopes, visibility, and license ceilings. |
+| `SCI_RAG_OAUTH_ALLOWED_REDIRECT_URIS` | str | "" | Optional comma-separated exact `https://` DCR redirect URIs beyond the loopback-only default. |
+| `SCI_RAG_OAUTH_ACCESS_TOKEN_TTL_S` | int | 1800 | Lifetime in seconds for minted stateless JWT access tokens. |
+| `SCI_RAG_OAUTH_REFRESH_TOKEN_TTL_S` | int | 2592000 | Lifetime in seconds for rotated PostgreSQL-backed refresh tokens. |
 
 !!! warning "Keep credentials out of Git"
     Copy `.env.example` to `.env`; the latter is ignored. Never put
@@ -74,6 +89,11 @@ each entry.
 | `query_classes[].name` | str | required | Query-class identifier. |
 | `query_classes[].keywords` | list[str] | [] | Lowercase terms matched against tokenized questions. |
 | `query_classes[].hyde_instruction` | str | "" | Domain-specific style for the hypothetical evidence passage. |
+| `themes` | list[ThemeSpec] | [] | Optional high-level corpus themes used to group documents and exploration views. |
+| `themes[].name` | str | required | Canonical theme identifier referenced by manifest `theme` values. |
+| `themes[].label` | str | "" | Display label for the theme in user interfaces. |
+| `themes[].color` | str | "" | Optional hex color accent for the theme. |
+| `themes[].description` | str | "" | Short explanation of what documents belong to this theme. |
 | `retrieval` | RetrievalTuning | see nested fields | Fusion, candidate, graph-confidence, and optional reranker tuning. |
 | `retrieval.weights` | dict[str, float] | {"community": 0.6, "graph": 0.8, "hyde": 1.2, "keyword": 1.0, "vector": 1.5} | Per-layer multipliers used by weighted reciprocal rank fusion. |
 | `retrieval.rrf_k` | int | 60 | RRF smoothing constant. |
@@ -92,6 +112,16 @@ each entry.
 | `compression.enabled` | bool | false | Shipped domain-profile default; change only after paired judged-answer evidence. |
 | `compression.relevance_floor` | float | 0.0 | Drop a model-scored chunk below this relevance score. The default 0.0 summarizes every source and drops none. A v0.3 sweep found groundedness and citation accuracy both fall off their ceiling at 0.15 and above. Raise it only behind a paired judged-answer run that holds. See docs/evaluation.md. |
 | `compression.max_tokens_per_chunk` | int | 160 | Maximum accepted tokens per summary; over-budget output falls back to full text. |
+| `answer` | AnswerTuning | see nested fields | Grounded answer contract and per-mode retrieval defaults. |
+| `answer.mode` | 'strict' \| 'synthesis' | strict | Default answer contract when a request omits mode: strict or synthesis. |
+| `answer.audience` | 'plain' \| 'practitioner' \| 'technical' | technical | Default reader technical level when a request omits audience: 'plain' for general readers, 'practitioner' for applied/policy/industry readers, or 'technical' for domain scientists and engineers. |
+| `answer.audiences` | dict['plain' \| 'practitioner' \| 'technical', str] | {"plain": "Audience: general reader. Lead with a clear plain-language takeaway before details. Avoid unnecessary jargon; when a technical term, chemical, or acronym from the sources is needed, briefly define it in parentheses. Keep cited numbers and units accurate and add brief context for what they mean, without inventing analogies or mechanisms not stated in the sources.", "practitioner": "Audience: practitioner, policymaker, or industry stakeholder. Use standard field terms without textbook definitions, while briefly unpacking lab-specific or chemical acronyms. Emphasize practical trade-offs, feasibility, costs, yields, and operational or regulatory context grounded in the sources.", "technical": "Audience: domain scientist or engineer. Write with full technical precision using exact scientific, analytical, process, and regulatory terminology from the sources. Preserve full quantitative detail, units, operating conditions, and system boundaries without simplifying."} | Per-audience presentation instructions injected into the $AUDIENCE_INSTRUCTIONS prompt slot. Controls vocabulary and framing without relaxing citation or grounding rules. |
+| `answer.strict` | AnswerModeTuning | see nested fields | Default source budget and per-document cap for strict mode. |
+| `answer.strict.top_k` | int | 8 | Default number of retrieved sources for strict answers. |
+| `answer.strict.max_per_document` | int \| NoneType | unset | Maximum chunks taken from one document in strict mode before overflow backfill (use null in YAML for no cap; requests accept 0 to disable a domain cap). |
+| `answer.synthesis` | AnswerModeTuning | see nested fields | Default source budget and per-document cap for synthesis mode. |
+| `answer.synthesis.top_k` | int | 8 | Default number of retrieved sources for synthesis answers. |
+| `answer.synthesis.max_per_document` | int \| NoneType | unset | Maximum chunks taken from one document in synthesis mode before overflow backfill (use null in YAML for no cap; requests accept 0 to disable a domain cap). |
 
 ## `data/corpus.jsonl`
 
@@ -111,7 +141,10 @@ manifest lint` checks it. Paths resolve relative to the manifest file.
 | `url` | str \| NoneType | unset | Where the document came from, for the citation. |
 | `license_class` | str | unknown | Redistribution rights: `public`, `open_commercial`, `open_noncommercial`, `restricted`, or `unknown`. Never drafted; `unknown` is excluded from any request that restricts rights. |
 | `license_source` | str \| NoneType | unset | The sentence or signal the license class was based on, kept as evidence. |
+| `visibility` | 'external' \| 'internal' | external | Confidentiality tier orthogonal to copyright: `external` (default for published literature) or `internal` (existence-hidden from external callers). |
 | `source` | str | local | Your own grouping label, such as `journal_papers` or `agency_reports`. Becomes a retrieval filter. |
+| `theme` | str \| NoneType | unset | Optional subject theme identifier (matching `domain.yaml` `themes[].name`) used to group and filter documents. |
+| `extract_figures` | bool \| NoneType | unset | Optional per-document override (`true` or `false`) for extracting embedded PDF figures and captions into dedicated chunks. Unset uses `--extract-figures` or `SCI_RAG_EXTRACT_FIGURES`. |
 
 ## `domain/eval_seed_questions.jsonl`
 

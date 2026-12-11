@@ -1,0 +1,104 @@
+name: deploy-cloud-run
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - pyproject.toml
+      - uv.lock
+      - README.md
+      - alembic.ini
+      - "src/**"
+      - "domain/**"
+      - "migrations/**"
+      - .github/workflows/deploy-cloud-run.yml
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-cloud-run-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  GCP_PROJECT: biocirv-470318
+  GCP_REGION: us-central1
+  AR_REPO: sci-rag
+  IMAGE_NAME: sci-rag
+  CLOUD_RUN_SERVICE: sci-rag
+  CLOUD_RUN_JOB: sci-rag-ops
+  WIF_PROVIDER: projects/194468397458/locations/global/workloadIdentityPools/sci-rag-github/providers/github-oidc
+  DEPLOY_SA: sci-rag-gh-deploy@biocirv-470318.iam.gserviceaccount.com
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+
+      - name: Set up gcloud SDK
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+
+      - name: Build and push container image
+        id: build
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          IMAGE_BASE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/${AR_REPO}/${IMAGE_NAME}"
+          TAGGED="${IMAGE_BASE}:${SHORT_SHA}"
+          docker build --platform linux/amd64 -t "${TAGGED}" .
+          docker push "${TAGGED}"
+          PINNED="$(docker inspect --format='{{index .RepoDigests 0}}' "${TAGGED}")"
+          echo "pinned_image=${PINNED}" >> "$GITHUB_OUTPUT"
+          echo "Built and pushed ${PINNED}"
+
+      - name: Update ops job and run database migrations
+        run: |
+          gcloud run jobs update "${CLOUD_RUN_JOB}" \
+            --project="${GCP_PROJECT}" \
+            --region="${GCP_REGION}" \
+            --image="${{ steps.build.outputs.pinned_image }}"
+          gcloud run jobs execute "${CLOUD_RUN_JOB}" \
+            --project="${GCP_PROJECT}" \
+            --region="${GCP_REGION}" \
+            --wait
+
+      - name: Update Cloud Run service
+        run: |
+          gcloud run services update "${CLOUD_RUN_SERVICE}" \
+            --project="${GCP_PROJECT}" \
+            --region="${GCP_REGION}" \
+            --image="${{ steps.build.outputs.pinned_image }}"
+
+      - name: Smoke-test deployed /health endpoint
+        run: |
+          URL="$(gcloud run services describe "${CLOUD_RUN_SERVICE}" \
+            --project="${GCP_PROJECT}" \
+            --region="${GCP_REGION}" \
+            --format='value(status.url)')"
+          for attempt in 1 2 3 4 5; do
+            if BODY="$(curl -fsS --max-time 15 "${URL}/health")"; then
+              echo "Health check passed: ${BODY}"
+              echo "${BODY}" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("status")=="ok" and d.get("database") is True, d'
+              exit 0
+            fi
+            echo "Attempt ${attempt} failed; retrying in 5s..."
+            sleep 5
+          done
+          echo "Health check failed after 5 attempts." >&2
+          exit 1

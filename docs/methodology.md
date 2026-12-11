@@ -248,7 +248,17 @@ re-ingestion, and `doctor` reports the known retracted-document count.
 
 ## Grounded answers {#8-grounded-answers}
 
-The answer prompt receives numbered sources: the retrieved chunks, each with title, section path, and citation. It also carries three standing orders: cite every claim by number, prefer the sources' numbers and units over summary, and say so when the sources do not contain the answer.
+The answer prompt receives numbered sources: the retrieved chunks, each with title, section path, and citation. Two explicit answer modes share the same provenance boundary for empirical claims:
+
+* **`strict` (`domain/prompts/answer.md`).** Produces a tight, extractive summary with three standing orders: cite every claim by number, prefer the sources' numbers and units over summary, and say so when the sources do not contain the answer. This is the schema default for new domains and automated fact extraction.
+* **`synthesis` (`domain/prompts/answer_synthesis.md`).** Keeps every empirical figure, threshold, physical conversion factor, protocol step, causal claim, and regulatory rule bound to inline `[n]` citations, while permitting cross-source comparisons and exact SI or US unit conversions marked `(derived from [a], [b])`. Whole-question refusals remain mandatory when sources lack the answer, and uncovered sub-questions are listed plainly under Evidence gaps.
+
+Both modes carry independent `top_k` and `max_per_document` defaults under `answer.strict` and `answer.synthesis`, and both are graded by the same unmodified blind grounding judge (`domain/prompts/judge_grounding.md`). `sci-rag eval answers` stamps the resolved `{mode, top_k, max_per_document, max_tokens, compression}` into report `config`, and `sci-rag eval diff` warns when compared runs used different configurations.
+
+Two optional controls support multi-document questions and chat interfaces without making single-turn retrieval stochastic:
+
+* **Per-document diversity (`max_per_document`).** Lives behind `Retriever.retrieve` with a content-free `diversify` stage trace and a CLI ablation flag (`sci-rag eval retrieval --max-per-document`). A deterministic two-pass filter caps how many chunks one long report can claim before distinct documents enter the prompt pool, then backfills remaining slots from held-back chunks when distinct documents are scarce. Passing `0` disables any domain cap.
+* **Follow-up query rewriting (`history`).** Inactive on single-turn requests and evaluations. When a REST chat caller supplies prior turns, a bounded rewrite step (using the `extraction` model under an 8-second timeout) resolves pronouns into a `standalone_query`, logs a content-free `query_rewrite` trace, and never passes prior assistant text into the answer generation prompt.
 
 The response carries a structured citation list mapping each number to its document. The evaluation judge checks that honesty rule after the fact. A citation identifies the stored passage the answer referenced: its title, formatted citation, document and chunk identifiers, section path, license class, source bucket, and the retrieval layers that found it. Readers must still judge the source's method and the model's interpretation.
 

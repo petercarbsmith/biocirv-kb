@@ -50,6 +50,7 @@ async def test_tool_inventory_and_schemas(service) -> None:  # type: ignore[no-u
         "year_min",
         "year_max",
         "journals",
+        "max_per_document",
     }
 
     resources = await mcp.list_resources()
@@ -76,6 +77,7 @@ async def test_agent_smoke_every_tool(service, demo_compression_enabled) -> None
 
     document = _payload(await mcp.call_tool("get_document", {"document_id": top["document_id"]}))
     assert document["title"].startswith("Colusa Basin")
+    assert "theme" in document
     assert document["chunks"]
 
     citation_graph = _payload(
@@ -88,6 +90,7 @@ async def test_agent_smoke_every_tool(service, demo_compression_enabled) -> None
     answer = _payload(await mcp.call_tool("answer_question", {"query": "rice straw availability"}))
     assert "[1]" in answer["answer"]
     assert answer["citations"], "expected cited sources"
+    assert answer["degraded_stages"] == []
     # The tuning belongs to the domain profile, not to the MCP contract; what
     # this pins is that the field is reported at all.
     assert answer["compression"]["enabled"] is demo_compression_enabled
