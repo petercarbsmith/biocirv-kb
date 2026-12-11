@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import httpx
+import pytest
 
 from sci_rag.ingest.image_store import GcsImageStore, LocalImageStore
 from sci_rag.ingest.parsers import (
@@ -245,3 +246,80 @@ def test_chapter_numbered_and_multi_figure_captions_and_page_matching() -> None:
     assert fig_drafts[0].figure.page_number == 2
     assert fig_drafts[0].figure.png_bytes == fig_png
     assert any("almond hulls account for half" in m for m in fig_drafts[0].figure.mention_snippets)
+
+
+@pytest.mark.asyncio
+async def test_image_store_rejects_path_traversal_and_cross_bucket_reads(tmp_path: Path) -> None:
+    from sci_rag.ingest.image_store import GcsImageStore, LocalImageStore
+
+    store = LocalImageStore(tmp_path / "images")
+    outside = tmp_path / "secret.png"
+    outside.write_bytes(b"secret")
+
+    for bad_doc in ("", ".", "..", "../escape", "a/b"):
+        with pytest.raises(ValueError, match="Invalid document_id"):
+            await store.put_figure(bad_doc, 0, b"png")
+
+    uri = await store.put_figure("doc_123", 0, b"png-bytes")
+    assert await store.get_figure_bytes(uri) == b"png-bytes"
+    await store.delete_figure(uri)
+    with pytest.raises(FileNotFoundError):
+        await store.get_figure_bytes(uri)
+
+    with pytest.raises(ValueError, match="escapes configured image directory"):
+        await store.get_figure_bytes(str(outside))
+    with pytest.raises(ValueError, match="cannot read gs://"):
+        await store.get_figure_bytes("gs://some-bucket/images/doc/fig_000.png")
+
+    gcs = GcsImageStore(bucket="owned-bucket")
+    with pytest.raises(ValueError, match="Expected gs://"):
+        await gcs.get_figure_bytes(str(outside))
+    with pytest.raises(ValueError, match="does not match configured bucket"):
+        await gcs.get_figure_bytes("gs://other-bucket/images/doc/fig_000.png")
+
+
+def test_figure_regex_no_backtracking_and_strict_mentions() -> None:
+    import time
+
+    # Guard against quadratic backtracking on malformed whitespace runs.
+    t0 = time.monotonic()
+    assert not looks_like_figure_caption("Figure 1, " + " " * 4000 + "!")
+    assert (time.monotonic() - t0) < 0.05
+
+    # Prose sentences starting with Figure N + capitalized noun are not captions.
+    assert not looks_like_figure_caption("Figure 1 California almond acreage grew steadily.")
+    assert not looks_like_figure_caption("Fig. 2 LCA results show lower emissions.")
+
+    # Mentions respect kind and do not match sub-numbered figures like 1-1 or 1.2.
+    prose = [
+        "Scheme 1 illustrates the catalyst regeneration loop.",
+        "As shown in Figure 1-1, orchard residues peak in winter.",
+        "Data in Figure 1.2 summarize regional transport costs.",
+        "In Figure 1, total California biomass exceeds 70 million dry tons.",
+    ]
+    mentions = find_figure_mentions("Figure 1", prose)
+    assert len(mentions) == 1
+    assert "exceeds 70 million" in mentions[0]
+
+
+def test_content_hash_ignores_figure_chunks() -> None:
+    from sci_rag.ingest.chunker import ChunkDraft
+    from sci_rag.ingest.ingester import content_hash_for
+
+    prose = ChunkDraft(
+        content="Prose body",
+        body="Prose body",
+        token_count=2,
+        section_path="Intro",
+        is_table=False,
+        is_figure=False,
+    )
+    fig = ChunkDraft(
+        content="Figure 1: Caption",
+        body="Figure 1: Caption",
+        token_count=3,
+        section_path="Intro",
+        is_table=False,
+        is_figure=True,
+    )
+    assert content_hash_for([prose]) == content_hash_for([prose, fig])

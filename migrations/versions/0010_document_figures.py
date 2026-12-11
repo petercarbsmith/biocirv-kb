@@ -21,7 +21,7 @@ def upgrade() -> None:
         "CREATE TABLE IF NOT EXISTS document_figures ("
         "id VARCHAR(32) PRIMARY KEY, "
         "document_id VARCHAR(32) NOT NULL REFERENCES documents(id) ON DELETE CASCADE, "
-        "chunk_id VARCHAR(32) REFERENCES chunks(id) ON DELETE SET NULL, "
+        "chunk_id VARCHAR(32) UNIQUE REFERENCES chunks(id) ON DELETE SET NULL, "
         "figure_index INTEGER NOT NULL, "
         "figure_label VARCHAR(64), "
         "caption TEXT NOT NULL DEFAULT '', "

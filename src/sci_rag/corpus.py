@@ -33,10 +33,12 @@ from sci_rag.db.models import (
     Chunk,
     Document,
     DocumentCitation,
+    DocumentFigure,
     KgCommunity,
     KgEntity,
     KgRelationship,
 )
+from sci_rag.ingest.image_store import ImageStore, get_image_store
 
 log = structlog.get_logger(__name__)
 
@@ -45,6 +47,7 @@ log = structlog.get_logger(__name__)
 class DeleteOutcome:
     documents_deleted: int = 0
     chunks_deleted: int = 0
+    figures_deleted: int = 0
     citations_deleted: int = 0
     entities_scrubbed: int = 0
     relationships_deleted: int = 0
@@ -71,13 +74,17 @@ class GcOutcome:
 
 
 async def delete_documents(
-    session_factory: async_sessionmaker[AsyncSession], document_ids: list[str]
+    session_factory: async_sessionmaker[AsyncSession],
+    document_ids: list[str],
+    *,
+    image_store: ImageStore | None = None,
 ) -> DeleteOutcome:
     """Delete documents and every graph trace of their evidence, atomically."""
     outcome = DeleteOutcome()
     targets = [d for d in dict.fromkeys(document_ids) if d]
     if not targets:
         return outcome
+    figure_uris: list[str] = []
     async with session_factory() as session:
         found = set(
             (await session.execute(select(Document.id).where(Document.id.in_(targets))))
@@ -91,6 +98,17 @@ async def delete_documents(
             .scalars()
             .all()
         )
+        figure_rows = (
+            (
+                await session.execute(
+                    select(DocumentFigure.image_uri).where(DocumentFigure.document_id.in_(found))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        outcome.figures_deleted = len(figure_rows)
+        figure_uris = [uri for uri in figure_rows if uri]
         outcome.citations_deleted = int(
             await session.scalar(
                 select(func.count(DocumentCitation.id)).where(
@@ -150,10 +168,18 @@ async def delete_documents(
         outcome.documents_deleted = document_result.rowcount or 0
         outcome.chunks_deleted = len(doomed_chunks)
         await session.commit()
+    if figure_uris:
+        store = image_store or get_image_store()
+        for uri in figure_uris:
+            try:
+                await store.delete_figure(uri)
+            except Exception as exc:
+                log.warning("corpus_delete_figure_blob_failed", uri=uri, error=str(exc))
     log.info(
         "corpus_delete",
         documents=outcome.documents_deleted,
         chunks=outcome.chunks_deleted,
+        figures=outcome.figures_deleted,
         citations=outcome.citations_deleted,
         entities_scrubbed=outcome.entities_scrubbed,
         relationships=outcome.relationships_deleted,

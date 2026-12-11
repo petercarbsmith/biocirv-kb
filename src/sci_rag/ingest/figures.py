@@ -29,13 +29,13 @@ IMAGE_PLACEHOLDER = "<!-- image -->"
 # Minimum pixel dimension on BOTH axes to keep an extracted image (filters logos/icons/rules).
 MIN_FIGURE_DIMENSION = 100
 
-_FIG_NUM_PAT = r"(?:[SsA-Za-z]?\d+(?:[\-\.]\d+)*[A-Za-z]?|[IVX]+)"
+_FIG_NUM_PAT = r"(?:[A-Za-z]?\d+(?:[\-\.]\d+)*[A-Za-z]?|[IVX]+)"
 
 _FIGURE_CAPTION_RE = re.compile(
-    rf"^\s*(?:\*\*|__)?(?P<kind>(?i:Figure|Fig\.?|Scheme))\s*"
+    rf"^\s*(?:\*\*|__)?(?P<kind>(?i:Figure|Fig\.?|Scheme))\s+"
     rf"(?P<num>{_FIG_NUM_PAT})"
-    rf"(?:\s*(?:,|and)\s*(?i:Figures?|Figs?\.?|Schemes?)?\s*{_FIG_NUM_PAT})*"
-    rf"(?:\*\*|__)?(?:\s*[\.\:\-\u2013\u2014]|\s+[A-Z])",
+    rf"(?:\s*(?:,|and)(?:\s+(?i:Figures?|Figs?\.?|Schemes?))?\s+{_FIG_NUM_PAT})*"
+    rf"(?:\*\*|__)?\s*[\.\:\-\u2013\u2014]",
 )
 _FIGURE_LABEL_SEARCH_RE = re.compile(
     rf"\b(?P<kind>Figure|Fig\.?|Scheme)\s*(?P<num>{_FIG_NUM_PAT})\b",
@@ -93,8 +93,11 @@ def find_figure_mentions(
     if m is None:
         return []
     raw_num = re.escape(m.group("num"))
+    kind_pat = (
+        r"Schemes?" if m.group("kind").lower().startswith("scheme") else r"(?:Figures?|Figs?\.?)"
+    )
     pattern = re.compile(
-        rf"\b(?:Figures?|Figs?\.?|Schemes?)\s*{raw_num}(?![0-9])\b",
+        rf"\b{kind_pat}\s*{raw_num}(?![0-9A-Za-z]|[\-\.]\d)\b",
         re.IGNORECASE,
     )
     mentions: list[str] = []

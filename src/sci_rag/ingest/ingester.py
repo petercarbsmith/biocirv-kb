@@ -56,7 +56,10 @@ class IngestReport:
 
 
 def content_hash_for(drafts: list[ChunkDraft]) -> str:
-    joined = "\n\n".join(d.body for d in drafts)
+    # Hash only non-figure drafts so enabling extract_figures on a re-ingest
+    # preserves content identity without needing an unsafe source_ref lookup.
+    prose = [d for d in drafts if not d.is_figure] or drafts
+    joined = "\n\n".join(d.body for d in prose)
     normalized = " ".join(joined.split()).lower()
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
@@ -152,14 +155,12 @@ async def _ingest_one(
         return IngestOutcome(path=path_str, status="failed", detail="no extractable text")
 
     digest = content_hash_for(drafts)
-    source_ref = entry.url or path_str
     store = image_store or get_image_store(settings)
+    uploaded_uris: list[str] = []
     try:
         async with session_scope() as session:
             existing_doc = await session.scalar(
-                select(Document).where(
-                    (Document.content_hash == digest) | (Document.source_ref == source_ref)
-                )
+                select(Document).where(Document.content_hash == digest)
             )
             if existing_doc is not None:
                 detail = f"same content as document {existing_doc.id}"
@@ -215,8 +216,10 @@ async def _ingest_one(
                                 )
                             )
                             backfill_records.append((chunk_id, draft))
-                        await _persist_figure_records(
-                            session, existing_doc.id, backfill_records, store
+                        uploaded_uris.extend(
+                            await _persist_figure_records(
+                                session, existing_doc.id, backfill_records, store
+                            )
                         )
                         existing_doc.chunk_count = int(existing_doc.chunk_count or 0) + len(
                             figure_drafts
@@ -224,7 +227,7 @@ async def _ingest_one(
                         return IngestOutcome(
                             path=path_str,
                             status="ingested",
-                            detail=f"added {len(figure_drafts)} figure(s) to document {existing_doc.id}",
+                            detail=f"{detail}; added {len(figure_drafts)} figure(s) to document {existing_doc.id}",
                             document_id=existing_doc.id,
                             chunk_count=len(figure_drafts),
                         )
@@ -283,15 +286,19 @@ async def _ingest_one(
                     figure_records.append((chunk_id, draft))
 
             if figure_records:
-                await _persist_figure_records(session, document.id, figure_records, store)
+                uploaded_uris.extend(
+                    await _persist_figure_records(session, document.id, figure_records, store)
+                )
             document_id = document.id
     except IntegrityError:
+        await _cleanup_uploaded_figures(store, uploaded_uris)
         # Another process ingested the same content between our check and our
         # commit; the unique constraint on content_hash is the backstop.
         return IngestOutcome(
             path=path_str, status="skipped_duplicate", detail="concurrent duplicate"
         )
     except Exception as exc:
+        await _cleanup_uploaded_figures(store, uploaded_uris)
         return IngestOutcome(path=path_str, status="failed", detail=f"{type(exc).__name__}: {exc}")
 
     return IngestOutcome(
@@ -302,13 +309,22 @@ async def _ingest_one(
     )
 
 
+async def _cleanup_uploaded_figures(store: ImageStore, uris: list[str]) -> None:
+    for uri in uris:
+        try:
+            await store.delete_figure(uri)
+        except Exception as exc:
+            log.warning("figure_rollback_cleanup_failed", uri=uri, error=str(exc))
+
+
 async def _persist_figure_records(
     session: AsyncSession,
     document_id: str,
     records: list[tuple[str, ChunkDraft]],
     store: ImageStore,
-) -> None:
+) -> list[str]:
     await session.flush()
+    uploaded: list[str] = []
     for fig_idx, (chunk_id, draft) in enumerate(records):
         fig = draft.figure
         if fig is None:
@@ -316,6 +332,7 @@ async def _persist_figure_records(
         image_uri: str | None = None
         if fig.png_bytes:
             image_uri = await store.put_figure(document_id, fig_idx, fig.png_bytes)
+            uploaded.append(image_uri)
         bbox_dict: dict[str, float] | None = None
         if fig.bbox is not None and len(fig.bbox) == 4:
             bbox_dict = {
@@ -339,3 +356,4 @@ async def _persist_figure_records(
                 height=fig.height or None,
             )
         )
+    return uploaded

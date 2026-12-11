@@ -132,7 +132,14 @@ async def get_figure_image(
         license_classes=effective_licenses,
         visibilities=auth.resolve_visibilities(),
     )
-    return Response(content=png_bytes, media_type="image/png")
+    return Response(
+        content=png_bytes,
+        media_type="image/png",
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 def _preview(chunk: Chunk, chars: int = 240) -> ChunkPreview:

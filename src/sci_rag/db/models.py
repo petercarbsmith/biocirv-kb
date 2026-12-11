@@ -123,7 +123,7 @@ class Chunk(Base):
     # Tables are chunked whole so rows never straddle two chunks.
     is_table: Mapped[bool] = mapped_column(Boolean, default=False)
     # Figures pair a caption and prose callout snippets with a DocumentFigure record.
-    is_figure: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_figure: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
     # Which model produced the vector, so a model upgrade can find stale rows.
@@ -170,7 +170,7 @@ class DocumentFigure(Base):
         ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
     )
     chunk_id: Mapped[str | None] = mapped_column(
-        ForeignKey("chunks.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("chunks.id", ondelete="SET NULL"), nullable=True, unique=True
     )
     figure_index: Mapped[int] = mapped_column(Integer, nullable=False)
     figure_label: Mapped[str | None] = mapped_column(String(64), nullable=True)

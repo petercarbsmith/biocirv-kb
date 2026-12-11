@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
+import httpx
 from sqlalchemy import ColumnElement, case, func, or_, select, text
 from sqlalchemy.orm import aliased
 
@@ -27,7 +28,7 @@ from sci_rag.db.models import (
     KgRelationship,
 )
 from sci_rag.domain import AnswerMode, AudienceLevel
-from sci_rag.ingest.image_store import get_image_store
+from sci_rag.ingest.image_store import ImageStore, get_image_store
 from sci_rag.retrieve import RetrievalResult, RetrievalScope, Retriever
 from sci_rag.retrieve.types import scope_conditions
 from sci_rag.server.errors import ApiError
@@ -287,11 +288,16 @@ class RagService:
             ).scalar_one_or_none()
         if row is None or not row.image_uri:
             raise ApiError(404, "figure_not_found", "No such figure", figure_id)
-        store = get_image_store(self.settings)
+        store: ImageStore = getattr(self, "_image_store", None) or get_image_store(self.settings)
+        self._image_store = store
         try:
             return await store.get_figure_bytes(row.image_uri)
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, ValueError) as exc:
             raise ApiError(404, "figure_not_found", "No such figure", figure_id) from exc
+        except httpx.HTTPError as exc:
+            raise ApiError(
+                502, "figure_storage_error", "Failed to fetch figure image", figure_id
+            ) from exc
 
     async def get_citations(
         self, document_id: str, *, visibilities: list[str] | None = None

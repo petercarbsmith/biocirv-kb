@@ -368,13 +368,19 @@ async def test_figure_image_endpoint_and_license_scope(
     ok = await client.get(f"/v1/figures/{fig_id}/image")
     assert ok.status_code == 200
     assert ok.headers["content-type"] == "image/png"
+    assert ok.headers["cache-control"] == "private, no-store"
+    assert ok.headers["x-content-type-options"] == "nosniff"
     assert ok.content == png_bytes
 
     out_of_scope = await client.get(
-        f"/v1/figures/{fig_id}/image", params={"license_classes": ["internal"]}
+        f"/v1/figures/{fig_id}/image", params={"license_classes": ["restricted"]}
     )
     assert out_of_scope.status_code == 404
     assert out_of_scope.json()["code"] == "figure_not_found"
+
+    empty_scope = await client.get(f"/v1/figures/{fig_id}/image", params={"license_classes": [""]})
+    assert empty_scope.status_code == 404
+    assert empty_scope.json()["code"] == "figure_not_found"
 
     missing = await client.get("/v1/figures/nonexistent-figure/image")
     assert missing.status_code == 404
