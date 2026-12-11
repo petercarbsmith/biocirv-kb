@@ -46,6 +46,10 @@ SETTING_DESCRIPTIONS = {
     "provider_call_timeout_s": "Extra budget for a stage that calls an embedding or generation provider before its database work: vector, community, graph, and HyDE.",
     "domain_dir": "Path to the validated domain profile and prompts.",
     "data_dir": "Base path for corpus data and snapshots.",
+    "image_bucket": "Optional GCS bucket name for storing and serving extracted figure PNGs. Unset uses local filesystem storage.",
+    "image_dir": "Local directory for storing extracted figure PNGs when no GCS bucket is configured.",
+    "extract_figures": "Default for extracting embedded PDF figures and captions into dedicated chunks when a manifest row or CLI flag does not specify it.",
+    "allow_external_figures": "When `false` (the default), figure PNGs and `image_url` links are served only to callers with `internal` visibility, failing closed against third-party reprinted figures in open-access papers.",
     "server_host": "Host interface for the FastAPI server.",
     "server_port": "Port for REST, OpenAPI, and streamable HTTP MCP.",
     "api_keys": "JSON map of bearer key to scopes, rate limit, and optional model-key binding. Unset is open localhost mode.",
@@ -167,6 +171,7 @@ MANIFEST_DESCRIPTIONS = {
     "visibility": "Confidentiality tier orthogonal to copyright: `external` (default for published literature) or `internal` (existence-hidden from external callers).",
     "source": "Your own grouping label, such as `journal_papers` or `agency_reports`. Becomes a retrieval filter.",
     "theme": "Optional subject theme identifier (matching `domain.yaml` `themes[].name`) used to group and filter documents.",
+    "extract_figures": "Optional per-document override (`true` or `false`) for extracting embedded PDF figures and captions into dedicated chunks. Unset uses `--extract-figures` or `SCI_RAG_EXTRACT_FIGURES`.",
 }
 
 SEED_DESCRIPTIONS = {

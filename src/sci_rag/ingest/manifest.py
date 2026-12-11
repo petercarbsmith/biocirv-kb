@@ -43,6 +43,7 @@ class CorpusEntry(BaseModel):
     visibility: Literal["external", "internal"] = "external"
     source: str = "local"
     theme: str | None = None
+    extract_figures: bool | None = None
 
     @field_validator("visibility", mode="before")
     @classmethod
