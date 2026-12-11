@@ -127,6 +127,10 @@ class Settings(BaseSettings):
     image_bucket: str | None = None
     image_dir: Path = Path("data/processed/images")
     extract_figures: bool = False
+    # Serve figure PNGs and image_url links only to callers with internal
+    # visibility by default (fail-closed against third-party reprinted panels
+    # inside open-access review articles).
+    allow_external_figures: bool = False
 
     # --- Server -------------------------------------------------------------
     server_host: str = "127.0.0.1"

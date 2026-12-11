@@ -101,6 +101,12 @@ class RagService:
             exclude_retracted=exclude_retracted,
         )
 
+    def figures_allowed_for(self, visibilities: list[str] | None) -> bool:
+        """Whether raw figure PNGs and ``image_url`` links may be served to this caller."""
+        if self.settings.allow_external_figures or visibilities is None:
+            return True
+        return "internal" in {v.strip().lower() for v in visibilities if v.strip()}
+
     async def retrieve(
         self,
         query: str,
@@ -121,7 +127,7 @@ class RagService:
         include_rerank: bool | None = None,
         max_per_document: int | None = None,
     ) -> RetrievalResult:
-        return await self.retriever.retrieve(
+        result = await self.retriever.retrieve(
             query,
             profile=profile,
             limit=top_k,
@@ -141,6 +147,10 @@ class RagService:
             include_rerank=include_rerank,
             max_per_document=max_per_document,
         )
+        if not self.figures_allowed_for(visibilities):
+            for item in result.items:
+                item.image_uri = None
+        return result
 
     def answer_stream(
         self,
@@ -164,7 +174,7 @@ class RagService:
         api_key_override: str | None = None,
         include_compression: bool | None = None,
     ) -> AsyncIterator[AnswerEvent]:
-        return self.engine.answer_stream(
+        stream = self.engine.answer_stream(
             query,
             profile=profile,
             limit=top_k,
@@ -187,6 +197,21 @@ class RagService:
             api_key_override=api_key_override,
             include_compression=include_compression,
         )
+        if self.figures_allowed_for(visibilities):
+            return stream
+
+        async def _strip_external_figure_urls() -> AsyncIterator[AnswerEvent]:
+            async for event in stream:
+                if event.type == "citations":
+                    for citation in event.data.get("citations", []):
+                        if isinstance(citation, dict) and "image_url" in citation:
+                            citation["image_url"] = None
+                    for src in event.data.get("_sources", []):
+                        if hasattr(src, "image_uri"):
+                            src.image_uri = None
+                yield event
+
+        return _strip_external_figure_urls()
 
     async def list_documents(
         self,
@@ -272,6 +297,8 @@ class RagService:
         visibilities: list[str] | None = None,
     ) -> bytes:
         """Fetch raw PNG bytes for a figure, enforcing license and visibility scope first."""
+        if not self.figures_allowed_for(visibilities):
+            raise ApiError(404, "figure_not_found", "No such figure", figure_id)
         scope = self.scope_from(license_classes, visibilities=visibilities)
         if scope is not None and scope.denies_all():
             raise ApiError(404, "figure_not_found", "No such figure", figure_id)

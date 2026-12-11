@@ -49,6 +49,7 @@ SETTING_DESCRIPTIONS = {
     "image_bucket": "Optional GCS bucket name for storing and serving extracted figure PNGs. Unset uses local filesystem storage.",
     "image_dir": "Local directory for storing extracted figure PNGs when no GCS bucket is configured.",
     "extract_figures": "Default for extracting embedded PDF figures and captions into dedicated chunks when a manifest row or CLI flag does not specify it.",
+    "allow_external_figures": "When `false` (the default), figure PNGs and `image_url` links are served only to callers with `internal` visibility, failing closed against third-party reprinted figures in open-access papers.",
     "server_host": "Host interface for the FastAPI server.",
     "server_port": "Port for REST, OpenAPI, and streamable HTTP MCP.",
     "api_keys": "JSON map of bearer key to scopes, rate limit, and optional model-key binding. Unset is open localhost mode.",

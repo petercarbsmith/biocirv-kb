@@ -42,6 +42,7 @@ renderer, including commented optional values.
 | `SCI_RAG_IMAGE_BUCKET` | str \| NoneType | unset | Optional GCS bucket name for storing and serving extracted figure PNGs. Unset uses local filesystem storage. |
 | `SCI_RAG_IMAGE_DIR` | Path | data/processed/images | Local directory for storing extracted figure PNGs when no GCS bucket is configured. |
 | `SCI_RAG_EXTRACT_FIGURES` | bool | false | Default for extracting embedded PDF figures and captions into dedicated chunks when a manifest row or CLI flag does not specify it. |
+| `SCI_RAG_ALLOW_EXTERNAL_FIGURES` | bool | false | When `false` (the default), figure PNGs and `image_url` links are served only to callers with `internal` visibility, failing closed against third-party reprinted figures in open-access papers. |
 | `SCI_RAG_SERVER_HOST` | str | 127.0.0.1 | Host interface for the FastAPI server. |
 | `SCI_RAG_SERVER_PORT` | int | 8000 | Port for REST, OpenAPI, and streamable HTTP MCP. |
 | `SCI_RAG_API_KEYS` | str \| NoneType | unset | JSON map of bearer key to scopes, rate limit, and optional model-key binding. Unset is open localhost mode. |

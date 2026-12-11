@@ -323,3 +323,26 @@ def test_content_hash_ignores_figure_chunks() -> None:
         is_figure=True,
     )
     assert content_hash_for([prose]) == content_hash_for([prose, fig])
+
+
+@pytest.mark.asyncio
+async def test_figures_internal_only_by_default() -> None:
+    from sci_rag.config import Settings
+    from sci_rag.server.errors import ApiError
+    from sci_rag.server.service import RagService
+
+    default_svc = RagService(settings=Settings(allow_external_figures=False))
+    assert default_svc.figures_allowed_for(None) is True  # open localhost dev
+    assert default_svc.figures_allowed_for(["external", "internal"]) is True
+    assert default_svc.figures_allowed_for(["internal"]) is True
+    assert default_svc.figures_allowed_for(["external"]) is False
+    assert default_svc.figures_allowed_for([]) is False
+
+    # External-only callers fail closed with 404 before touching the DB.
+    with pytest.raises(ApiError) as exc_info:
+        await default_svc.get_figure_image("fig_1", visibilities=["external"])
+    assert exc_info.value.status == 404
+    assert exc_info.value.code == "figure_not_found"
+
+    opt_in_svc = RagService(settings=Settings(allow_external_figures=True))
+    assert opt_in_svc.figures_allowed_for(["external"]) is True
