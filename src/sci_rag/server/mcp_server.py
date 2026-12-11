@@ -277,8 +277,8 @@ def build_mcp_server(
                     "chunk_id": chunk.id,
                     "index": chunk.chunk_index,
                     "section": chunk.section_path,
-                    "is_table": chunk.is_table,
-                    "is_figure": chunk.is_figure,
+                    "is_table": bool(getattr(chunk, "is_table", False)),
+                    "is_figure": bool(getattr(chunk, "is_figure", False)),
                     "preview": chunk.content[:300],
                 }
                 for chunk in chunks

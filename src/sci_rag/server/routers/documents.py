@@ -148,7 +148,7 @@ def _preview(chunk: Chunk, chars: int = 240) -> ChunkPreview:
         id=chunk.id,
         chunk_index=chunk.chunk_index,
         section_path=chunk.section_path,
-        is_table=chunk.is_table,
-        is_figure=chunk.is_figure,
+        is_table=bool(getattr(chunk, "is_table", False)),
+        is_figure=bool(getattr(chunk, "is_figure", False)),
         preview=text[:chars] + ("..." if len(text) > chars else ""),
     )
