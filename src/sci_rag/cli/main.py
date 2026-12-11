@@ -2379,11 +2379,13 @@ from sci_rag.cli.doctor import doctor as _doctor  # noqa: E402 - registered afte
 from sci_rag.cli.draft import draft_app as _draft_app  # noqa: E402 - registered after app exists
 from sci_rag.cli.init import init as _init  # noqa: E402 - registered after app exists
 from sci_rag.cli.new import new as _new  # noqa: E402 - registered after app exists
+from sci_rag.cli.queue import queue_app as _queue_app  # noqa: E402 - registered after app exists
 
 app.command("new", rich_help_panel=PANEL_START)(_new)
 app.command("init", rich_help_panel=PANEL_START)(_init)
 app.command("doctor", rich_help_panel=PANEL_START)(_doctor)
 app.add_typer(_draft_app, name="draft", rich_help_panel=PANEL_BUILD)
+app.add_typer(_queue_app, name="queue", rich_help_panel=PANEL_BUILD)
 
 
 def _panel_rank(info) -> int:  # type: ignore[no-untyped-def]
